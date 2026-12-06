@@ -1,0 +1,23 @@
+cmake_minimum_required(VERSION 3.16)
+project(DungeonCrystal LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_library(dungeon_modules ai.cpp map.cpp game.cpp ui.cpp)
+target_include_directories(dungeon_modules PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# 中文注释和文字统一按 UTF-8 处理；不引入平台专有游戏代码。
+if(MSVC)
+    target_compile_options(dungeon_modules PUBLIC /utf-8 /W4)
+else()
+    target_compile_options(dungeon_modules PUBLIC -Wall -Wextra -Wpedantic)
+endif()
+add_executable(DungeonCrystal main.cpp)
+target_link_libraries(DungeonCrystal PRIVATE dungeon_modules)
+
+enable_testing()
+foreach(module ai map game ui)
+    add_executable(test_${module} tests/test_${module}.cpp)
+    target_link_libraries(test_${module} PRIVATE dungeon_modules)
+    add_test(NAME test_${module} COMMAND test_${module})
+endforeach()

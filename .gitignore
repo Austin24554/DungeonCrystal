@@ -1,0 +1,14 @@
+build/
+build-*/
+out/
+.vscode/
+.idea/
+*.exe
+*.obj
+*.o
+*.a
+*.pdb
+*.ilk
+*.zip
+.DS_Store
+Thumbs.db
