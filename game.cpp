@@ -2,19 +2,46 @@
 #include "ai.h"
 #include "map.h"
 
-#include <algorithm>
-
 namespace {
-auto findEnemy(GameState& game, int id) {
-    return std::find_if(game.enemies.begin(), game.enemies.end(),
-                        [id](const Enemy& enemy) { return enemy.id == id; });
+constexpr int POTION_HEAL_AMOUNT = 30;
+constexpr int ENEMY_HEAL_AMOUNT = 30;
+constexpr int ITEM_EFFECT_DURATION = 5;
+
+Enemy* findEnemy(GameState& game, int id) {
+    for (Enemy& enemy : game.enemies) {
+        if (enemy.id == id) return &enemy;
+    }
+    return nullptr;
 }
 
 bool hasLivingEnemy(const GameState& game, Point pos) {
-    return std::any_of(game.enemies.begin(), game.enemies.end(),
-                       [pos](const Enemy& enemy) {
-                           return enemy.hp > 0 && enemy.pos == pos;
-                       });
+    for (const Enemy& enemy : game.enemies) {
+        if (enemy.hp > 0 && enemy.pos == pos) return true;
+    }
+    return false;
+}
+
+Enemy* findPlayerAttackTarget(GameState& game) {
+    Enemy* target = nullptr;
+    for (Enemy& enemy : game.enemies) {
+        if (enemy.hp <= 0 || getDistance(game.player.pos, enemy.pos) != 1)
+            continue;
+        if (target == nullptr || enemy.hp < target->hp ||
+            (enemy.hp == target->hp && enemy.id < target->id)) {
+            target = &enemy;
+        }
+    }
+    return target;
+}
+
+void dealDamage(int& hp, int damage) {
+    if (damage <= 0 || hp <= 0) return;
+    hp = damage >= hp ? 0 : hp - damage;
+}
+
+void tickTemporaryEffects(GameState& game) {
+    if (game.player.speedTurns > 0) --game.player.speedTurns;
+    if (game.player.invisibleTurns > 0) --game.player.invisibleTurns;
 }
 }
 
@@ -31,7 +58,7 @@ GameState createGame() {
     game.items = {{{4, 1}, ItemType::Crystal, false},
                   {{10, 8}, ItemType::Crystal, false},
                   {{24, 15}, ItemType::Crystal, false}};
-    addLog(game, "Foundation: AI, pathfinding, combat and collection are TODO.");
+    addLog(game, "Collect 3 crystals, then reach the exit.");
     return game;
 }
 
@@ -45,8 +72,8 @@ bool movePlayer(GameState& game, Point target) {
 }
 
 bool moveEnemy(GameState& game, int enemyId, Point target) {
-    auto enemy = findEnemy(game, enemyId);
-    if (game.result != GameResult::Running || enemy == game.enemies.end() ||
+    Enemy* enemy = findEnemy(game, enemyId);
+    if (game.result != GameResult::Running || enemy == nullptr ||
         enemy->hp <= 0 || !isWalkable(game.map, enemy->pos) ||
         getDistance(enemy->pos, target) != 1 || !isWalkable(game.map, target) ||
         target == game.player.pos || hasLivingEnemy(game, target)) return false;
@@ -55,13 +82,26 @@ bool moveEnemy(GameState& game, int enemyId, Point target) {
 }
 
 void playerAttack(GameState& game) {
-    // STUB(C)：尚未决定多目标/距离/冷却；本轮不扣血。
-    addLog(game, "TODO: player attack is not implemented.");
+    if (game.result != GameResult::Running || game.player.hp <= 0) return;
+    Enemy* target = findPlayerAttackTarget(game);
+    if (target == nullptr) {
+        addLog(game, "Player attack missed: no adjacent enemy.");
+        return;
+    }
+
+    const int enemyId = target->id;
+    dealDamage(target->hp, game.player.attack);
+    addLog(game, "Player hit enemy " + std::to_string(enemyId) + " for " +
+                 std::to_string(game.player.attack) + " damage. Enemy HP: " +
+                 std::to_string(target->hp) + ".");
+    if (target->hp == 0) {
+        addLog(game, "Enemy " + std::to_string(enemyId) + " was defeated.");
+    }
 }
 
 void executeAction(GameState& game, int enemyId, const Action& action) {
-    auto enemy = findEnemy(game, enemyId);
-    if (enemy == game.enemies.end() || enemy->hp <= 0 ||
+    Enemy* enemy = findEnemy(game, enemyId);
+    if (enemy == nullptr || enemy->hp <= 0 ||
         game.result != GameResult::Running) return;
     switch (action.type) {
     case ActionType::Wait:
@@ -69,24 +109,99 @@ void executeAction(GameState& game, int enemyId, const Action& action) {
     case ActionType::Move:
         // C 拥有实际路径和坐标写权限；即使目标很远，也最多执行一步。
         enemy->path = findPath(game.map, enemy->pos, action.target);
-        if (!enemy->path.empty() && moveEnemy(game, enemyId, enemy->path.front()))
-            enemy->path.erase(enemy->path.begin());
+        if (!enemy->path.empty()) {
+            const Point next = enemy->path.front();
+            if (moveEnemy(game, enemyId, next)) {
+                enemy->path.erase(enemy->path.begin());
+            } else {
+                // 动态实体可能挡住 B 计算出的静态路径，本回合重新规划。
+                enemy->path.clear();
+                addLog(game, "Enemy " + std::to_string(enemyId) +
+                             " movement was blocked.");
+            }
+        }
         break;
     case ActionType::Attack:
+        if (game.player.hp <= 0 || action.target != game.player.pos ||
+            getDistance(enemy->pos, game.player.pos) != 1) {
+            addLog(game, "Enemy " + std::to_string(enemyId) +
+                         " attack target is invalid.");
+            break;
+        }
+        dealDamage(game.player.hp, enemy->attack);
+        addLog(game, "Enemy " + std::to_string(enemyId) + " hit player for " +
+                     std::to_string(enemy->attack) + " damage. Player HP: " +
+                     std::to_string(game.player.hp) + ".");
+        game.result = checkGameResult(game);
+        break;
     case ActionType::Heal:
-        // STUB(C)：目标协议和效果待定。
-        addLog(game, "TODO: enemy attack/heal is not implemented.");
+        if (action.target != enemy->pos || enemy->hp <= 0) {
+            addLog(game, "Enemy " + std::to_string(enemyId) +
+                         " heal target is invalid.");
+            break;
+        }
+        if (enemy->hp >= enemy->maxHp) {
+            addLog(game, "Enemy " + std::to_string(enemyId) +
+                         " is already at full HP.");
+            break;
+        }
+        enemy->hp += ENEMY_HEAL_AMOUNT;
+        if (enemy->hp > enemy->maxHp) enemy->hp = enemy->maxHp;
+        addLog(game, "Enemy " + std::to_string(enemyId) + " healed to " +
+                     std::to_string(enemy->hp) + " HP.");
         break;
     }
 }
 
-void collectItems(GameState&) {
-    // STUB(C)：可显示晶石，但本轮走上去不会收集。
+void collectItems(GameState& game) {
+    if (game.result != GameResult::Running) return;
+    for (Item& item : game.items) {
+        if (item.collected || item.pos != game.player.pos) continue;
+
+        item.collected = true;
+        switch (item.type) {
+        case ItemType::Crystal:
+            if (game.player.crystals < REQUIRED_CRYSTALS)
+                ++game.player.crystals;
+            addLog(game, "Crystal collected: " +
+                         std::to_string(game.player.crystals) + "/" +
+                         std::to_string(REQUIRED_CRYSTALS) + ".");
+            break;
+        case ItemType::Heal: {
+            const int oldHp = game.player.hp;
+            game.player.hp += POTION_HEAL_AMOUNT;
+            if (game.player.hp > game.player.maxHp)
+                game.player.hp = game.player.maxHp;
+            addLog(game, "Healing potion collected: HP " +
+                         std::to_string(oldHp) + " -> " +
+                         std::to_string(game.player.hp) + ".");
+            break;
+        }
+        case ItemType::Speed:
+            game.player.speedTurns += ITEM_EFFECT_DURATION;
+            addLog(game, "Speed item collected: " +
+                         std::to_string(game.player.speedTurns) +
+                         " speed turns remaining.");
+            break;
+        case ItemType::Invisibility:
+            game.player.invisibleTurns += ITEM_EFFECT_DURATION;
+            addLog(game, "Invisibility item collected: " +
+                         std::to_string(game.player.invisibleTurns) +
+                         " invisible turns remaining.");
+            break;
+        }
+    }
 }
 
 GameResult checkGameResult(const GameState& game) {
-    // STUB(C)：只保留已有结果；HP/晶石/出口胜负规则待实现。
-    return game.result;
+    if (game.result != GameResult::Running) return game.result;
+    if (game.player.hp <= 0) return GameResult::Lost;
+    if (game.player.crystals >= REQUIRED_CRYSTALS &&
+        isInside(game.map, game.player.pos) &&
+        game.map.tiles[game.player.pos.y][game.player.pos.x] == Tile::Exit) {
+        return GameResult::Won;
+    }
+    return GameResult::Running;
 }
 
 void addLog(GameState& game, const std::string& message) {
@@ -95,6 +210,8 @@ void addLog(GameState& game, const std::string& message) {
 }
 
 void updateGame(GameState& game, Command command) {
+    if (game.result != GameResult::Running) return;
+    game.result = checkGameResult(game);
     if (game.result != GameResult::Running) return;
     if (command == Command::Quit) {
         game.result = GameResult::Quit;
@@ -115,11 +232,30 @@ void updateGame(GameState& game, Command command) {
         command == Command::Left || command == Command::Right) {
         if (!movePlayer(game, target)) addLog(game, "Blocked.");
     }
-    // 实施默认：撞墙和未实现的 F 也耗一回合；None/Quit 不耗回合。
+    // 玩家行动完成后立即结算道具和胜负，成功逃离后敌人不能再行动。
+    collectItems(game);
+    // 撞墙、攻击落空和等待也都消耗一回合；None/Quit 不耗回合。
     ++game.turn;
-    // 最小调用位置：此时所有敌人只返回 Wait，尚未接入完整感知记忆链。
+    game.result = checkGameResult(game);
+    if (game.result != GameResult::Running) return;
+
+    // 先让所有敌人完成本回合感知与记忆，再统一共享旧情报。
     for (auto& enemy : game.enemies) {
-        if (enemy.hp > 0) executeAction(game, enemy.id, makeDecision(enemy, game));
+        if (enemy.hp <= 0) continue;
+        enemy.perception = updatePerception(enemy, game);
+        updateMemory(enemy, game.turn);
     }
-    // TODO(C)：按 README 的后续时序接入感知、共享、拾取和胜负。
+    shareInformation(game.enemies, game.turn);
+
+    // 然后逐个敌人作出并执行决策；一个敌人死亡或玩家失败后立即停止。
+    for (std::size_t i = 0; i < game.enemies.size(); ++i) {
+        if (game.result != GameResult::Running) break;
+        if (game.enemies[i].hp <= 0) continue;
+        const int enemyId = game.enemies[i].id;
+        const Action action = makeDecision(game.enemies[i], game);
+        executeAction(game, enemyId, action);
+    }
+
+    tickTemporaryEffects(game);
+    game.result = checkGameResult(game);
 }

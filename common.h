@@ -85,8 +85,9 @@ struct Item {
 
 struct Action {
     ActionType type = ActionType::Wait;
-    // Move 为最终目标格，C 调寻路后最多执行一步，禁止瞬移。
-    // Attack/Heal 的目标协议待团队后续确定。
+    // Move：最终目标格，C 调寻路后最多执行一步，禁止瞬移。
+    // Attack：敌人的攻击目标位置；当前项目仅允许攻击相邻玩家。
+    // Heal：接受治疗的单位位置；当前项目仅允许敌人治疗自己。
     Point target;
 };
 
