@@ -1,78 +1,253 @@
 #include "map.h"
 
+#include <cstddef>
 #include <cstdlib>
 #include <limits>
+#include <vector>
 
 namespace {
+
+// 方向控制，顺序为：上、右、下、左。！！！
+const int DX[4] = {0, 1, 0, -1};
+const int DY[4] = {-1, 0, 1, 0};
+
+// 检查地图是否为合法矩形：行数： height，列数等于 width。
 bool hasValidShape(const Map& map) {
-    if (map.width <= 0 || map.height <= 0 ||
-        map.tiles.size() != static_cast<std::size_t>(map.height)) return false;
-    for (const auto& row : map.tiles) {
-        if (row.size() != static_cast<std::size_t>(map.width)) return false;
+    if (map.width <= 0 || map.height <= 0) return false;
+    if (map.tiles.size() != static_cast<std::size_t>(map.height)) return false;
+    for (std::size_t y = 0; y < map.tiles.size(); ++y) {
+        if (map.tiles[y].size() != static_cast<std::size_t>(map.width)) return false;
     }
     return true;
 }
+
+// 二维坐标 -> 一维编号：idx = y * width + x。
+int indexOf(const Map& map, Point pos) {
+    return pos.y * map.width + pos.x;
 }
 
+// 一维编号 -> 二维坐标：x = idx % width，y = idx / width。
+Point pointOf(const Map& map, int index) {
+    return Point{index % map.width, index / map.width};
+}
+
+// 把路径原地首尾翻转（不引入 <algorithm>，只做交换）。
+void reversePath(Path& path) {
+    std::size_t i = 0;
+    std::size_t j = path.size();
+    while (i + 1 < j) {
+        const Point tmp = path[i];
+        path[i] = path[j - 1];
+        path[j - 1] = tmp;
+        ++i;
+        --j;
+    }
+}
+
+}  // namespace
+
+// --------
+// 生成地图
+// --------
+// 尺寸小于 3（减去边框就没有内部空间）返回空 Map，其余返回一张
+// "四周是墙、右下角出口、中间一条竖墙带在 y=5 留口"的固定地图。
+// 同一组参数每次生成的结果完全相同，方便测试。
 Map generateMap(int width, int height) {
-    // 实施默认：小于 3 无内部空间，返回空 Map；不尝试随机生成。
-    if (width < 3 || height < 3) return {};
     Map map;
+    if (width < 3 || height < 3) return map;
+
     map.width = width;
     map.height = height;
-    map.tiles.assign(height, std::vector<Tile>(width, Tile::Floor));
+    map.tiles.assign(static_cast<std::size_t>(height),
+                     std::vector<Tile>(static_cast<std::size_t>(width), Tile::Floor));
+    //先生成一个框（四面围墙）
+    for (int x = 0; x < width; ++x) {
+        map.tiles[0][x] = Tile::Wall;
+        map.tiles[height - 1][x] = Tile::Wall;
+    }
     for (int y = 0; y < height; ++y) {
-        for (int x = 0; x < width; ++x) {
-            if (x == 0 || y == 0 || x == width - 1 || y == height - 1)
-                map.tiles[y][x] = Tile::Wall;
-        }
+        map.tiles[y][0] = Tile::Wall;
+        map.tiles[y][width - 1] = Tile::Wall;
     }
-    // 固定墙带，在 y=5 留通道；上下边缘也留通道，内部地面连通。
+
+    // 生成中间竖墙带：x = width/2，只允许 y = 5 这一格通过。
     if (width >= 12 && height >= 10) {
+        const int wallX = width / 2;
         for (int y = 2; y < height - 2; ++y) {
-            if (y != 5) map.tiles[y][width / 2] = Tile::Wall;
+            if (y != 5) map.tiles[y][wallX] = Tile::Wall;
         }
     }
+
+    // 出口放在右下角往里的那一格。
     map.tiles[height - 2][width - 2] = Tile::Exit;
     return map;
 }
 
+// 是否在地图内：先验证整张图是合法矩形，再判断坐标范围。
 bool isInside(const Map& map, Point pos) {
-    // 非矩形/尺寸不符的地图整体视为无效，保证后续索引安全。
     return hasValidShape(map) && pos.x >= 0 && pos.y >= 0 &&
            pos.x < map.width && pos.y < map.height;
 }
 
+// 是否可以走：Floor（地面）和 Exit（出口）可走，Wall 和越界不可走。
 bool isWalkable(const Map& map, Point pos) {
     if (!isInside(map, pos)) return false;
     const Tile tile = map.tiles[pos.y][pos.x];
     return tile == Tile::Floor || tile == Tile::Exit;
 }
 
+// 曼哈顿距离：横向格数 + 纵向格数。做了防溢出，溢出输出max.
 int getDistance(Point a, Point b) {
-    // 极端坐标也避免有符号溢出；超出 int 范围时饱和到 INT_MAX。
     const long long distance = std::llabs(static_cast<long long>(a.x) - b.x) +
                                std::llabs(static_cast<long long>(a.y) - b.y);
     return distance > std::numeric_limits<int>::max()
         ? std::numeric_limits<int>::max() : static_cast<int>(distance);
 }
 
+// 视线：用整数 Bresenham 画一条直线，逐格检查有没有墙。
+// 两端都必须可走；同一点在可走时返回 true。
 bool hasLineOfSight(const Map& map, Point from, Point to) {
-    // STUB(B)：只承认同一可走格可见；这是保守占位，不是视线算法。
-    return from == to && isWalkable(map, from);
+    if (!isWalkable(map, from) || !isWalkable(map, to)) return false;
+
+    int x0 = from.x;
+    int y0 = from.y;
+    const int x1 = to.x;
+    const int y1 = to.y;
+
+    const int dx = std::abs(x1 - x0);
+    const int dy = -std::abs(y1 - y0);
+    const int sx = (x0 < x1) ? 1 : -1;
+    const int sy = (y0 < y1) ? 1 : -1;
+    int err = dx + dy;
+
+    while (x0 != x1 || y0 != y1) {
+        const int e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+        if (!isWalkable(map, Point{x0, y0})) return false;
+    }
+    return true;
 }
 
-Path findPath(const Map&, Point, Point) {
-    // STUB(B)：尚未实现 BFS/A*，不能用空路径测试冒充算法验收。
-    return {};
+// 寻路：BFS（广度优先搜索）。
+// 返回的路径不含起点、包含终点；同点/无路/非法输入返回空 Path。
+Path findPath(const Map& map, Point start, Point goal) {
+    Path path;
+    if (!isWalkable(map, start) || !isWalkable(map, goal)) return path;
+    if (start == goal) return path;
+
+    // 把整张地图看成一排格子，编号 0 .. width*height-1。
+    const long long cellCount64 = static_cast<long long>(map.width) * map.height;
+    if (cellCount64 > 20000000LL) return path;  // 防御超大地图撑爆内存
+    const int cellCount = static_cast<int>(cellCount64);
+
+    const int startIndex = indexOf(map, start);
+    const int goalIndex = indexOf(map, goal);
+
+    // parent：每个格子是从哪个格子走过来的；-1 表示还没访问。
+    // visited：是否进过队列，防止来回绕圈。
+    // queue：先进先出的队列，用 vector + head 下标模拟。
+    std::vector<int> parent(static_cast<std::size_t>(cellCount), -1);
+    std::vector<char> visited(static_cast<std::size_t>(cellCount), 0);
+    std::vector<int> queue;
+    queue.reserve(static_cast<std::size_t>(cellCount));
+
+    visited[startIndex] = 1;
+    queue.push_back(startIndex);
+
+    bool reached = false;
+    for (std::size_t head = 0; head < queue.size(); ++head) {
+        const int current = queue[head];
+        if (current == goalIndex) { reached = true; break; }
+
+        const Point cur = pointOf(map, current);
+        for (int d = 0; d < 4; ++d) {
+            const Point next{cur.x + DX[d], cur.y + DY[d]};
+            if (!isWalkable(map, next)) continue;
+            const int nextIndex = indexOf(map, next);
+            if (visited[nextIndex]) continue;
+            visited[nextIndex] = 1;
+            parent[nextIndex] = current;
+            queue.push_back(nextIndex);
+        }
+    }
+    if (!reached) return path;
+
+    // 从终点沿 parent 往回走到起点，收集到的顺序是反的，最后翻转。
+    for (int at = goalIndex; at != startIndex; at = parent[at]) {
+        path.push_back(pointOf(map, at));
+    }
+    reversePath(path);
+    return path;
 }
 
-Point findSafePoint(const Map& map, Point from, Point) {
-    // STUB(B)：合法起点原地回退；无效则返回明确哨兵 {-1,-1}。
-    return isWalkable(map, from) ? from : Point{-1, -1};
+// ----------------------------------------------------------------------------
+// 安全点：在所有"能走、能到达、离 danger 至少 2 格"的格子里打分，
+// 取分数最高的一个。分数 = 距离 * 4 + 周围墙数 * 2。
+// 一个都没有时返回起点 from（它本身可走）；起点不可走返回 {-1,-1}。
+// ----------------------------------------------------------------------------
+Point findSafePoint(const Map& map, Point from, Point danger) {
+    if (!isWalkable(map, from)) return Point{-1, -1};
+
+    Point best = from;
+    int bestScore = -1;
+
+    for (int y = 1; y < map.height - 1; ++y) {
+        for (int x = 1; x < map.width - 1; ++x) {
+            const Point cand{x, y};
+            if (!isWalkable(map, cand)) continue;
+
+            const int dist = getDistance(cand, danger);
+            if (dist < 2) continue;  // 不站在危险源旁边
+
+            const bool reachable =
+                (cand == from) || !findPath(map, from, cand).empty();
+            if (!reachable) continue;
+
+            // 周围四格中有几格是墙：墙越多越有掩体。
+            int walls = 0;
+            for (int d = 0; d < 4; ++d) {
+                if (!isWalkable(map, Point{cand.x + DX[d], cand.y + DY[d]})) ++walls;
+            }
+
+            const int score = dist * 4 + walls * 2;
+            if (score > bestScore) {
+                bestScore = score;
+                best = cand;
+            }
+        }
+    }
+    return best;
 }
 
+// 伏击点：在 target 周围半径 3 内找能到达、从 target看不到的格
+// 分数 = 10 - 距离，看不见再加 6 分；分数最高者胜
+// 一个都没有时返回 target（它本身可走）；target 不可走返回 {-1,-1}
 Point findAmbushPoint(const Map& map, Point target) {
-    // STUB(B)：合法目标原地回退，并不代表此处适合伏击。
-    return isWalkable(map, target) ? target : Point{-1, -1};
+    if (!isWalkable(map, target)) return Point{-1, -1};
+
+    const int radius = 3;
+    Point best = target;
+    int bestScore = -1;
+
+    for (int y = target.y - radius; y <= target.y + radius; ++y) {
+        for (int x = target.x - radius; x <= target.x + radius; ++x) {
+            const Point cand{x, y};
+            if (cand == target) continue;
+            if (!isWalkable(map, cand)) continue;
+
+            const int dist = getDistance(cand, target);
+            if (dist > radius) continue;             // 只考虑圆形范围
+            if (findPath(map, target, cand).empty()) continue;  // 必须能到达
+
+            int score = 10 - dist;
+            if (!hasLineOfSight(map, target, cand)) score += 6;  // 有遮挡时+6分
+
+            if (score > bestScore) {
+                bestScore = score;
+                best = cand;
+            }
+        }
+    }
+    return best;
 }
