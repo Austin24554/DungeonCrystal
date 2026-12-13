@@ -3,40 +3,147 @@
 
 #include <iostream>
 
-// 不用 assert：Release/NDEBUG 下也会检查失败并返回非零。
 #define CHECK(...) do { if (!(__VA_ARGS__)) { \
     std::cerr << "FAIL line " << __LINE__ << ": " << #__VA_ARGS__ << '\n'; \
     return 1; } } while (false)
 
-int main() {
+namespace {
+int checkPerceptionAndMemory() {
     GameState game = createGame();
     Enemy& enemy = game.enemies.front();
-    enemy.memory = {true, {3, 4}, 2};
-    enemy.perception = {true, {1, 1}, 7};
+    game.player.pos = {5, 3};
+    enemy.perception = updatePerception(enemy, game);
+    CHECK(enemy.perception.seesPlayer);
+    CHECK(enemy.perception.playerPos == Point{5, 3});
+    CHECK(enemy.perception.distanceToPlayer == 1);
+    updateMemory(enemy, 4);
+    CHECK(enemy.memory.hasLastSeen && enemy.memory.lastSeenTurn == 4);
+
+    game.player.pos = {6, 2};
+    enemy.perception = updatePerception(enemy, game);
+    updateMemory(enemy, 5);
+    CHECK(enemy.memory.lastSeen == Point{6, 2} && enemy.memory.lastSeenTurn == 5);
+
+    game.player.invisibleTurns = 1;
+    enemy.perception = updatePerception(enemy, game);
+    CHECK(!enemy.perception.seesPlayer && enemy.perception.distanceToPlayer == -1);
+    updateMemory(enemy, 12);
+    CHECK(enemy.memory.hasLastSeen && enemy.memory.lastSeenTurn == 5);
+    updateMemory(enemy, 13);
+    CHECK(!enemy.memory.hasLastSeen);
+
+    game.player.invisibleTurns = 0;
+    game.player.pos = {13, 3};
+    CHECK(!updatePerception(enemy, game).seesPlayer); // 距离 7，超出默认范围。
+    enemy.pos = {14, 3};
+    game.player.pos = {16, 3};
+    CHECK(!updatePerception(enemy, game).seesPlayer); // x=15 的墙带。
+    return 0;
+}
+
+int checkDecisions() {
+    GameState game = createGame();
+    Enemy& enemy = game.enemies.front();
     enemy.path = {{7, 3}};
-    const Enemy before = enemy;
-    for (EnemyType type : {EnemyType::Hunter, EnemyType::Guardian,
-                           EnemyType::Ambusher, EnemyType::Fleeing}) {
-        enemy.type = type;
-        Action action = makeDecision(enemy, game);
-        CHECK(action.type == ActionType::Wait);
-        CHECK(action.target == before.pos);
-        CHECK(enemy.type == type && enemy.pos == before.pos && enemy.hp == before.hp);
-        CHECK(enemy.home == before.home && enemy.path == before.path);
-        CHECK(enemy.goal == before.goal && enemy.state == before.state);
-        CHECK(enemy.memory.lastSeenTurn == before.memory.lastSeenTurn);
-    }
-    Perception perception = updatePerception(enemy, game);
-    CHECK(!perception.seesPlayer && perception.distanceToPlayer == -1);
-    updateMemory(enemy, 100);
-    shareInformation(game.enemies, 100);
-    CHECK(enemy.memory.hasLastSeen && enemy.memory.lastSeen == before.memory.lastSeen);
-    CHECK(enemy.memory.lastSeenTurn == 2);
-    CHECK(enemy.pos == before.pos && enemy.hp == before.hp && enemy.path == before.path);
-    CHECK(game.player.pos == Point{1, 1} && game.player.hp == PLAYER_MAX_HP);
-    CHECK(game.turn == 0 && game.result == GameResult::Running);
-    std::vector<Enemy> empty;
-    shareInformation(empty, 0);
-    CHECK(empty.empty());
-    std::cout << "PASS AI foundation contract (NOT perception/FSM acceptance).\n";
+    game.turn = 10;
+    game.player.pos = {10, 3};
+    enemy.perception = {true, game.player.pos, 4};
+
+    Action action = makeDecision(enemy, game);
+    CHECK(enemy.state == EnemyState::Chase && action.type == ActionType::Move);
+    CHECK(action.target == Point{10, 3} && enemy.goal == action.target);
+
+    updateMemory(enemy, game.turn);
+    enemy.perception = {};
+    game.player.pos = {1, 1};
+    action = makeDecision(enemy, game);
+    CHECK(enemy.state == EnemyState::Search && action.type == ActionType::Move);
+    CHECK(action.target == Point{10, 3});
+    CHECK(enemy.pos == Point{6, 3} && enemy.hp == ENEMY_MAX_HP);
+    CHECK(enemy.path == Path{{7, 3}});
+
+    game.turn = 18;
+    action = makeDecision(enemy, game);
+    CHECK(enemy.state == EnemyState::Patrol && action.type == ActionType::Wait);
+
+    enemy.type = EnemyType::Guardian;
+    enemy.pos = {8, 3};
+    enemy.perception = {true, {12, 3}, 4};
+    action = makeDecision(enemy, game);
+    CHECK(enemy.state == EnemyState::Patrol && action.type == ActionType::Move);
+    CHECK(action.target == enemy.home);
+    enemy.perception = {true, {10, 3}, 2}; // 守区边界内仍会追。
+    CHECK(makeDecision(enemy, game).target == Point{10, 3});
+    CHECK(enemy.state == EnemyState::Chase);
+
+    enemy.type = EnemyType::Ambusher;
+    enemy.perception = {true, {9, 3}, 1};
+    action = makeDecision(enemy, game);
+    CHECK(enemy.state == EnemyState::Attack && action.type == ActionType::Attack);
+    CHECK(action.target == Point{9, 3});
+
+    enemy.type = EnemyType::Fleeing;
+    enemy.perception = {};
+    enemy.hp = 33;
+    action = makeDecision(enemy, game);
+    CHECK(enemy.state == EnemyState::Heal && action.type == ActionType::Heal);
+    CHECK(action.target == enemy.pos && enemy.hp == 33);
+    executeAction(game, enemy.id, action);
+    CHECK(enemy.hp == 63 && makeDecision(enemy, game).type == ActionType::Heal);
+    enemy.hp = enemy.maxHp;
+    CHECK(makeDecision(enemy, game).type == ActionType::Move);
+    CHECK(enemy.state == EnemyState::Patrol && enemy.goal == enemy.home);
+    return 0;
+}
+
+int checkSharedInformation() {
+    std::vector<Enemy> enemies(4);
+    enemies[0].pos = {1, 1};
+    enemies[1].pos = {7, 1};
+    enemies[2].pos = {8, 1};
+    enemies[3].pos = {2, 1};
+    enemies[3].hp = 0;
+    enemies[0].memory = {true, {2, 2}, 5};
+    enemies[1].memory = {true, {3, 2}, 3};
+    enemies[3].memory = {true, {3, 3}, 6};
+
+    shareInformation(enemies, 6);
+    CHECK(enemies[0].memory.lastSeenTurn == 5); // 死敌人的情报被忽略。
+    CHECK(enemies[1].memory.lastSeen == Point{2, 2});
+    CHECK(enemies[1].memory.lastSeenTurn == 5);
+    CHECK(enemies[2].memory.lastSeenTurn == 3); // 本轮只收到接力前的旧情报。
+    CHECK(enemies[3].memory.lastSeenTurn == 6);
+
+    shareInformation(enemies, 7);
+    CHECK(enemies[2].memory.lastSeen == Point{2, 2});
+    CHECK(enemies[2].memory.lastSeenTurn == 5);
+    shareInformation(enemies, 13);
+    CHECK(!enemies[0].memory.hasLastSeen && !enemies[1].memory.hasLastSeen &&
+          !enemies[2].memory.hasLastSeen);
+    return 0;
+}
+
+int checkGameTurn() {
+    GameState game = createGame();
+    game.player.pos = {5, 3};
+    updateGame(game, Command::Wait);
+    CHECK(game.turn == 1 && game.player.hp == PLAYER_MAX_HP - ENEMY_ATTACK);
+    CHECK(game.enemies.front().memory.lastSeenTurn == 1);
+    CHECK(game.enemies.front().state == EnemyState::Attack);
+
+    game.player.invisibleTurns = 1;
+    updateGame(game, Command::Wait);
+    CHECK(game.turn == 2 && game.player.hp == PLAYER_MAX_HP - ENEMY_ATTACK);
+    CHECK(game.enemies.front().state == EnemyState::Search);
+    CHECK(game.enemies.front().memory.lastSeenTurn == 1);
+    return 0;
+}
+}
+
+int main() {
+    if (checkPerceptionAndMemory() != 0) return 1;
+    if (checkDecisions() != 0) return 1;
+    if (checkSharedInformation() != 0) return 1;
+    if (checkGameTurn() != 0) return 1;
+    std::cout << "PASS AI perception, memory, decisions, sharing and game turn.\n";
 }
