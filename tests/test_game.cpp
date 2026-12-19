@@ -24,22 +24,42 @@ int checkInitialWorld() {
     CHECK(game.player.hp == 100 && game.player.attack == 25 &&
           game.player.crystals == 0);
     CHECK(isWalkable(game.map, game.player.pos));
-    CHECK(game.enemies.size() == 1 && game.items.size() == 3);
+    CHECK(game.enemies.size() == 5 && game.items.size() == 10);
+    int hunters = 0, guards = 0, ambushers = 0, fleeing = 0;
+    for (std::size_t i = 0; i < game.enemies.size(); ++i) {
+        const Enemy& enemy = game.enemies[i];
+        CHECK(enemy.pos == enemy.home && enemy.pos == enemy.goal);
+        CHECK(!findPath(game.map, game.player.pos, enemy.pos).empty());
+        CHECK(game.map.tiles[enemy.pos.y][enemy.pos.x] == Tile::Floor);
+        for (std::size_t j = 0; j < i; ++j) {
+            CHECK(enemy.id != game.enemies[j].id && enemy.pos != game.enemies[j].pos);
+        }
+        hunters += enemy.type == EnemyType::Hunter;
+        guards += enemy.type == EnemyType::Guardian;
+        ambushers += enemy.type == EnemyType::Ambusher;
+        fleeing += enemy.type == EnemyType::Fleeing;
+    }
+    CHECK(hunters == 1 && guards == 2 && ambushers == 1 && fleeing == 1);
 
     const Enemy originalEnemy = game.enemies.front();
     CHECK(originalEnemy.id == 42 && originalEnemy.hp == 100 &&
           originalEnemy.attack == 10);
     CHECK(isWalkable(game.map, originalEnemy.pos) &&
           originalEnemy.pos != game.player.pos);
+    int crystals = 0, heals = 0, speeds = 0, invisible = 0;
     for (std::size_t i = 0; i < game.items.size(); ++i) {
-        CHECK(isWalkable(game.map, game.items[i].pos));
-        CHECK(game.items[i].pos != game.player.pos &&
-              game.items[i].pos != originalEnemy.pos);
-        CHECK(game.items[i].type == ItemType::Crystal &&
-              !game.items[i].collected);
+        const Item& item = game.items[i];
+        CHECK(!item.collected && !findPath(game.map, game.player.pos, item.pos).empty());
+        CHECK(game.map.tiles[item.pos.y][item.pos.x] == Tile::Floor);
+        for (const Enemy& enemy : game.enemies) CHECK(item.pos != enemy.pos);
+        crystals += item.type == ItemType::Crystal;
+        heals += item.type == ItemType::Heal;
+        speeds += item.type == ItemType::Speed;
+        invisible += item.type == ItemType::Invisibility;
         for (std::size_t j = i + 1; j < game.items.size(); ++j)
             CHECK(game.items[i].pos != game.items[j].pos);
     }
+    CHECK(crystals == REQUIRED_CRYSTALS && heals == 3 && speeds == 2 && invisible == 2);
     return 0;
 }
 
@@ -71,7 +91,7 @@ int checkMovementAndTurnContract() {
 
     game.enemies.push_back(makeEnemy(99, {7, 4}));
     CHECK(!moveEnemy(game, 42, {7, 4}));
-    game.enemies[1].hp = 0;
+    game.enemies.back().hp = 0;
     CHECK(moveEnemy(game, 42, {7, 4}));
     game.enemies[0].hp = 0;
     CHECK(!moveEnemy(game, 42, {8, 4}));
@@ -210,6 +230,79 @@ int checkItemsAndEffects() {
     return 0;
 }
 
+int checkSpeedMovement() {
+    GameState game = createGame();
+    game.enemies.clear();
+    game.player.pos = {12, 13};
+    updateGame(game, Command::Right);
+    CHECK(game.player.pos == Point{13, 13} && game.player.speedTurns == 5);
+    updateGame(game, Command::Right);
+    CHECK(game.player.pos == Point{15, 13} && game.turn == 2);
+    CHECK(game.player.speedTurns == 4);
+    game.player.pos = {3, 1};
+    updateGame(game, Command::Right);
+    CHECK(game.player.pos == Point{4, 1} && game.player.crystals == 1);
+    game.player.pos = {7, 1};
+    updateGame(game, Command::Right);
+    CHECK(game.player.pos == Point{8, 1}); // 第二格是墙。
+    game.enemies.push_back(makeEnemy(9, {6, 1}));
+    updateGame(game, Command::Left);
+    CHECK(game.player.pos == Point{7, 1} && game.player.hp == 90);
+    game.enemies.clear();
+    updateGame(game, Command::Left);
+    CHECK(game.player.pos == Point{5, 1} && game.player.speedTurns == 0);
+    updateGame(game, Command::Left);
+    CHECK(game.player.pos == Point{4, 1} && game.player.crystals == 1);
+    return 0;
+}
+
+// 只通过正常按键通关，防止改地图或调整敌人后两条路线被堵死。
+int checkLevelRoutes() {
+    for (bool north : {true, false}) {
+        GameState game = createGame();
+        auto play = [&](Command command, int count) {
+            for (int i = 0; i < count; ++i) updateGame(game, command);
+        };
+        play(Command::Right, 3);
+        play(Command::Attack, 4);
+        play(Command::Right, 3);
+        play(Command::Down, 4);
+        CHECK(game.player.hp == PLAYER_MAX_HP); // 门口的治疗药水。
+        play(Command::Down, 3);
+        play(Command::Right, 1);
+        play(Command::Attack, 4);
+        play(Command::Right, 2);
+        CHECK(game.player.crystals == 2);
+        if (north) {
+            play(Command::Right, 3);
+            play(Command::Up, 3);
+            play(Command::Right, 4);
+            CHECK(game.player.speedTurns == 5);
+            play(Command::Down, 1);
+            play(Command::Right, 1);
+            play(Command::Down, 1);
+            play(Command::Left, 1);
+            play(Command::Down, 2);
+            play(Command::Right, 2);
+            CHECK(game.player.invisibleTurns == 4);
+            play(Command::Down, 2);
+            play(Command::Right, 2);
+        } else {
+            play(Command::Down, 5);
+            play(Command::Right, 7);
+            play(Command::Attack, 2);
+        }
+        CHECK(game.player.pos == Point{21, 13});
+        play(Command::Down, 2);
+        play(Command::Right, 1);
+        play(Command::Attack, 4);
+        play(Command::Right, 6);
+        play(Command::Down, 3);
+        CHECK(game.result == GameResult::Won && game.player.hp > 0);
+    }
+    return 0;
+}
+
 int checkGameResults() {
     GameState running = createGame();
     CHECK(checkGameResult(running) == GameResult::Running);
@@ -251,6 +344,8 @@ int main() {
     if (checkPlayerAttack() != 0) return 1;
     if (checkEnemyActions() != 0) return 1;
     if (checkItemsAndEffects() != 0) return 1;
+    if (checkSpeedMovement() != 0) return 1;
+    if (checkLevelRoutes() != 0) return 1;
     if (checkGameResults() != 0) return 1;
     std::cout << "PASS core movement, combat, items, turn order and victory rules.\n";
 }

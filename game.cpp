@@ -39,9 +39,30 @@ void dealDamage(int& hp, int damage) {
     hp = damage >= hp ? 0 : hp - damage;
 }
 
-void tickTemporaryEffects(GameState& game) {
-    if (game.player.speedTurns > 0) --game.player.speedTurns;
-    if (game.player.invisibleTurns > 0) --game.player.invisibleTurns;
+Enemy makeEnemy(int id, EnemyType type, Point home, int hp = ENEMY_MAX_HP) {
+    Enemy enemy;
+    enemy.id = id;
+    enemy.type = type;
+    enemy.hp = enemy.maxHp = hp;
+    enemy.pos = enemy.home = enemy.goal = home;
+    return enemy;
+}
+
+void walkPlayer(GameState& game, Point direction) {
+    const int steps = game.player.speedTurns > 0 ? 2 : 1;
+    for (int i = 0; i < steps; ++i) {
+        const Point pos = game.player.pos;
+        const Point next{pos.x + direction.x, pos.y + direction.y};
+        if (!movePlayer(game, next)) {
+            if (i == 0) addLog(game, "Blocked.");
+            return;
+        }
+        // 加速时也不能越过出口或道具，拾取和胜负由回合流程统一处理。
+        if (game.map.tiles[next.y][next.x] == Tile::Exit) return;
+        for (const Item& item : game.items) {
+            if (!item.collected && item.pos == next) return;
+        }
+    }
 }
 }
 
@@ -49,15 +70,22 @@ GameState createGame() {
     GameState game;
     game.map = generateMap(MAP_WIDTH, MAP_HEIGHT);
     game.player.pos = {1, 1};
-    Enemy enemy;
-    enemy.id = 42; // 故意与 vector 下标不同，不能把 id 当下标。
-    enemy.pos = {6, 3};
-    enemy.home = enemy.pos;
-    enemy.goal = enemy.pos;
-    game.enemies.push_back(enemy);
-    game.items = {{{4, 1}, ItemType::Crystal, false},
-                  {{10, 8}, ItemType::Crystal, false},
-                  {{24, 15}, ItemType::Crystal, false}};
+    game.enemies = {
+        makeEnemy(42, EnemyType::Hunter, {6, 3}),
+        makeEnemy(43, EnemyType::Guardian, {11, 8}),
+        makeEnemy(44, EnemyType::Fleeing, {7, 13}),
+        // 伏击者与东侧守卫相距 6 格，可以互相传递情报。
+        // 南路可能同时被三人夹击，伏击者两次命中即可打倒。
+        makeEnemy(45, EnemyType::Ambusher, {21, 13}, 50),
+        makeEnemy(46, EnemyType::Guardian, {25, 15})
+    };
+    game.items = {
+        {{4, 1}, ItemType::Crystal}, {{10, 8}, ItemType::Crystal},
+        {{24, 15}, ItemType::Crystal},
+        {{7, 5}, ItemType::Heal}, {{8, 15}, ItemType::Heal}, {{26, 8}, ItemType::Heal},
+        {{17, 5}, ItemType::Speed}, {{13, 13}, ItemType::Speed},
+        {{4, 8}, ItemType::Invisibility}, {{19, 11}, ItemType::Invisibility}
+    };
     addLog(game, "Collect 3 crystals, then reach the exit.");
     return game;
 }
@@ -218,20 +246,17 @@ void updateGame(GameState& game, Command command) {
         return;
     }
     if (command == Command::None) return;
-    Point target = game.player.pos;
     switch (command) {
-    case Command::Up: --target.y; break;
-    case Command::Down: ++target.y; break;
-    case Command::Left: --target.x; break;
-    case Command::Right: ++target.x; break;
+    case Command::Up: walkPlayer(game, {0, -1}); break;
+    case Command::Down: walkPlayer(game, {0, 1}); break;
+    case Command::Left: walkPlayer(game, {-1, 0}); break;
+    case Command::Right: walkPlayer(game, {1, 0}); break;
     case Command::Attack: playerAttack(game); break;
     case Command::Wait: break;
     default: return;
     }
-    if (command == Command::Up || command == Command::Down ||
-        command == Command::Left || command == Command::Right) {
-        if (!movePlayer(game, target)) addLog(game, "Blocked.");
-    }
+    // 加速从下一次行动开始，隐身则从本回合敌人行动时就生效。
+    if (game.player.speedTurns > 0) --game.player.speedTurns;
     // 玩家行动完成后立即结算道具和胜负，成功逃离后敌人不能再行动。
     collectItems(game);
     // 撞墙、攻击落空和等待也都消耗一回合；None/Quit 不耗回合。
@@ -256,6 +281,6 @@ void updateGame(GameState& game, Command command) {
         executeAction(game, enemyId, action);
     }
 
-    tickTemporaryEffects(game);
+    if (game.player.invisibleTurns > 0) --game.player.invisibleTurns;
     game.result = checkGameResult(game);
 }

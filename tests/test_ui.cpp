@@ -110,19 +110,22 @@ int main() {
         // 分割出实际地图行检查实体，而非只在图例中找到字符就算显示通过。
         std::istringstream lines(text);
         std::string line;
-        int rows = 0, player = 0, enemy = 0, crystal = 0, exit = 0;
+        int rows = 0, player = 0, enemy = 0, crystal = 0, exit = 0, potions = 0;
         while (std::getline(lines, line)) {
             if (line.size() != 30 || line.front() != '#') continue;
             ++rows;
             for (char symbol : line) {
-                player += symbol == 'P'; enemy += symbol == 'H';
+                player += symbol == 'P';
+                enemy += symbol == 'H' || symbol == 'G' || symbol == 'A' || symbol == 'R';
+                potions += symbol == '+' || symbol == 'I' || symbol == 'S';
                 crystal += symbol == '*'; exit += symbol == 'E';
             }
         }
-        CHECK(rows == 20 && player == 1 && enemy == 1 && crystal == 3 && exit == 1);
+        CHECK(rows == 20 && player == 1 && enemy == 5 && crystal == 3 && exit == 1);
+        CHECK(potions == 7);
         CHECK(game.map.tiles == tilesBefore && game.player.pos == playerBefore);
         CHECK(game.logs == logsBefore && game.player.hp == 100 && game.turn == 0);
-        CHECK(game.items.size() == 3 && !game.items.front().collected);
+        CHECK(game.items.size() == 10 && !game.items.front().collected);
         CHECK(game.enemies.front().pos == Point{6, 3} && game.enemies.front().hp == 100);
         game.map.tiles[0].clear();
         renderGame(game);
