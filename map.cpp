@@ -130,17 +130,22 @@ Map generateRandomMap(unsigned seed, std::vector<Point>& rooms) {
         }
     }
 
-    // 两点之间挖一条 L 形走廊，随机决定先横走还是先竖走。
+    // 走廊留两格宽，敌人占住其中一格时，玩家仍可从旁边绕过。
+    // 拐角也要留出空间，出口贴着右下边界，不能挖穿外墙。
     auto connect = [&](Point p, Point end) {
         bool horizontal = random() % 2 == 0;
-        while (p != end) {
-            map.tiles[p.y][p.x] = Tile::Floor;
+        while (true) {
+            int left = p.x == MAP_WIDTH - 2 ? p.x - 1 : p.x;
+            int top = p.y == MAP_HEIGHT - 2 ? p.y - 1 : p.y;
+            for (int y = top; y <= top + 1; ++y)
+                for (int x = left; x <= left + 1; ++x)
+                    map.tiles[y][x] = Tile::Floor;
+            if (p == end) break;
             if (p.y == end.y || (horizontal && p.x != end.x))
                 p.x += p.x < end.x ? 1 : -1;
             else
                 p.y += p.y < end.y ? 1 : -1;
         }
-        map.tiles[end.y][end.x] = Tile::Floor;
     };
     // 先连通每一行，相邻两行再各开一条左路和一条右路，避免出现孤岛。
     for (int i = 0; i < 12; i += 4) {

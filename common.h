@@ -7,7 +7,8 @@ constexpr int MAP_WIDTH = 30;
 constexpr int MAP_HEIGHT = 20;
 constexpr int REQUIRED_CRYSTALS = 3;
 constexpr int PLAYER_MAX_HP = 100;
-constexpr int PLAYER_ATTACK = 25;
+// 100 血的普通敌人需 13 次命中。三瓶治疗全用上，正面换血约能打掉一个半。
+constexpr int PLAYER_ATTACK = 8;
 constexpr int ENEMY_MAX_HP = 100;
 constexpr int ENEMY_ATTACK = 10;
 constexpr int ENEMY_VIEW_RANGE = 6;

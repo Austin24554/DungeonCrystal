@@ -76,7 +76,7 @@ GameState createGame() {
         makeEnemy(43, EnemyType::Guardian, {11, 8}),
         makeEnemy(44, EnemyType::Fleeing, {7, 13}),
         // 伏击者与东侧守卫相距 6 格，可以互相传递情报。
-        // 南路可能同时被三人夹击，伏击者两次命中即可打倒。
+        // 南路可能同时被三人夹击，伏击者只有普通敌人一半的血量。
         makeEnemy(45, EnemyType::Ambusher, {21, 13}, 50),
         makeEnemy(46, EnemyType::Guardian, {25, 15})
     };
