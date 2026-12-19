@@ -1,16 +1,24 @@
 #include "game.h"
 #include "ui.h"
+#include <random>
 
 int main() {
     initUI();
-    GameState game = createGame();
-    while (game.result == GameResult::Running) {
+    std::mt19937 seeds(std::random_device{}());
+    while (true) {
+        GameState game = createRandomGame(seeds());
+        while (game.result == GameResult::Running) {
+            renderGame(game);
+            Command command = readCommand();
+            if (command == Command::NewMap) {
+                game = createRandomGame(seeds());
+                continue;
+            }
+            updateGame(game, command);
+        }
         renderGame(game);
-        Command command = readCommand();
-        updateGame(game, command);
+        if (showGameResult(game.result) != Command::NewMap) break;
     }
-    renderGame(game);
-    showGameResult(game.result);
     closeUI();
     return 0;
 }

@@ -18,8 +18,7 @@ Enemy makeEnemy(int id, Point pos) {
     return enemy;
 }
 
-int checkInitialWorld() {
-    GameState game = createGame();
+int checkInitialWorld(const GameState& game) {
     CHECK(game.map.width == 30 && game.map.height == 20);
     CHECK(game.player.hp == 100 && game.player.attack == 25 &&
           game.player.crystals == 0);
@@ -60,6 +59,23 @@ int checkInitialWorld() {
             CHECK(game.items[i].pos != game.items[j].pos);
     }
     CHECK(crystals == REQUIRED_CRYSTALS && heals == 3 && speeds == 2 && invisible == 2);
+    return 0;
+}
+
+int checkRandomLevels() {
+    CHECK(createRandomGame(5).map.tiles == createRandomGame(5).map.tiles);
+    CHECK(createRandomGame(5).map.tiles != createRandomGame(6).map.tiles);
+    for (unsigned seed = 0; seed < 1000; ++seed) {
+        GameState game = createRandomGame(seed);
+        CHECK(checkInitialWorld(game) == 0);
+        CHECK(game.player.pos == Point{1, 1});
+        CHECK(game.map.tiles[18][28] == Tile::Exit);
+        CHECK(!findPath(game.map, game.player.pos, {28, 18}).empty());
+        for (const Enemy& enemy : game.enemies) {
+            CHECK(getDistance(enemy.home, game.player.pos) > enemy.viewRange);
+            CHECK(findPath(game.map, enemy.home, enemy.patrolEnd).size() == 2);
+        }
+    }
     return 0;
 }
 
@@ -339,7 +355,8 @@ int checkGameResults() {
 }
 
 int main() {
-    if (checkInitialWorld() != 0) return 1;
+    if (checkInitialWorld(createGame()) != 0) return 1;
+    if (checkRandomLevels() != 0) return 1;
     if (checkMovementAndTurnContract() != 0) return 1;
     if (checkPlayerAttack() != 0) return 1;
     if (checkEnemyActions() != 0) return 1;

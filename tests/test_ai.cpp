@@ -1,5 +1,6 @@
 #include "ai.h"
 #include "game.h"
+#include "map.h"
 
 #include <iostream>
 
@@ -123,6 +124,69 @@ int checkSharedInformation() {
     return 0;
 }
 
+int checkPatrolAndSearch() {
+    GameState game = createRandomGame(17);
+    Enemy& enemy = game.enemies.front();
+    const Point start = enemy.home;
+    for (int i = 0; i < 4; ++i) {
+        updateGame(game, Command::Wait);
+        CHECK(enemy.state == EnemyState::Patrol);
+        if (i == 1) CHECK(enemy.pos == enemy.patrolEnd);
+    }
+    CHECK(enemy.pos == start);
+
+    // 在空房中失去目标，向目击点附近搜索。移动隐藏玩家不影响搜索决策。
+    game.map = generateMap(9, 9);
+    enemy.pos = {4, 4};
+    enemy.home = enemy.pos;
+    enemy.memory = {true, enemy.pos, 4};
+    enemy.perception = {};
+    game.turn = 5;
+    game.player.invisibleTurns = 5;
+    game.player.pos = {4, 3};
+    Action first = makeDecision(enemy, game);
+    CHECK(first.type == ActionType::Move && enemy.state == EnemyState::Search);
+    CHECK(getDistance(first.target, enemy.memory.lastSeen) == 1);
+    game.player.pos = {3, 2};
+    CHECK(makeDecision(enemy, game).target == first.target);
+    game.turn += 2;
+    CHECK(makeDecision(enemy, game).target != first.target);
+    game.turn = 4 + MEMORY_DURATION;
+    updateMemory(enemy, game.turn);
+    makeDecision(enemy, game);
+    CHECK(enemy.state == EnemyState::Patrol && !enemy.memory.hasLastSeen);
+    return 0;
+}
+
+int checkFlank() {
+    GameState game;
+    game.map = generateMap(9, 9);
+    game.turn = 3;
+    game.player.pos = {4, 4};
+    game.enemies.resize(2);
+    Enemy& hunter = game.enemies[0];
+    Enemy& ambusher = game.enemies[1];
+    hunter.id = 1;
+    hunter.pos = {2, 4};
+    hunter.perception = updatePerception(hunter, game);
+    updateMemory(hunter, game.turn);
+    ambusher.id = 2;
+    ambusher.type = EnemyType::Ambusher;
+    ambusher.pos = {4, 1};
+    game.map.tiles[2][4] = Tile::Wall;
+    ambusher.perception = updatePerception(ambusher, game);
+    CHECK(!ambusher.perception.seesPlayer);
+    shareInformation(game.enemies, game.turn);
+    CHECK(makeDecision(hunter, game).target == game.player.pos);
+    Action action = makeDecision(ambusher, game);
+    CHECK(action.type == ActionType::Move && ambusher.state == EnemyState::Chase);
+    CHECK(getDistance(action.target, game.player.pos) == 1 && action.target != Point{3, 4});
+    executeAction(game, ambusher.id, action);
+    CHECK(getDistance(ambusher.pos, Point{4, 1}) == 1);
+    for (Point step : ambusher.path) CHECK(step != hunter.pos && step != game.player.pos);
+    return 0;
+}
+
 int checkGameTurn() {
     GameState game = createGame();
     game.player.pos = {5, 3};
@@ -144,6 +208,8 @@ int main() {
     if (checkPerceptionAndMemory() != 0) return 1;
     if (checkDecisions() != 0) return 1;
     if (checkSharedInformation() != 0) return 1;
+    if (checkPatrolAndSearch() != 0) return 1;
+    if (checkFlank() != 0) return 1;
     if (checkGameTurn() != 0) return 1;
     std::cout << "PASS AI perception, memory, decisions, sharing and game turn.\n";
 }

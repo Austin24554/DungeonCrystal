@@ -30,7 +30,7 @@ enum class EnemyType { Hunter, Guardian, Ambusher, Fleeing };
 enum class EnemyState { Patrol, Chase, Search, Attack, Flee, Heal };
 enum class ItemType { Crystal, Heal, Speed, Invisibility };
 enum class ActionType { Wait, Move, Attack, Heal };
-enum class Command { None, Up, Down, Left, Right, Attack, Wait, Quit };
+enum class Command { None, Up, Down, Left, Right, Attack, Wait, Quit, NewMap };
 enum class GameResult { Running, Won, Lost, Quit };
 
 struct Map {
@@ -75,6 +75,8 @@ struct Enemy {
     Memory memory;
     Point goal;
     Path path;
+    Point patrolEnd{-1, -1}; // 有巡逻点时，在它和 home 之间往返。
+    int searchStarted = -1;
 };
 
 struct Item {

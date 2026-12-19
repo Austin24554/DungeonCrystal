@@ -7,7 +7,9 @@
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #endif
 
@@ -44,6 +46,9 @@ int testWindow() {
     auto press = [window](int key) {
         return PostMessageW(window, WM_KEYDOWN, key, 1) != FALSE;
     };
+    CHECK(press('R') && readCommand() == Command::NewMap);
+    game = createRandomGame(12);
+    renderGame(game);
     // 菜单不能让玩家移动。先排入 Enter，避免在菜单里等待真人操作。
     CHECK(press('W') && press(VK_RETURN) && readCommand() == Command::None);
     for (int key : {'V', '1', 'T', '1', 'V'}) {
@@ -51,6 +56,7 @@ int testWindow() {
         renderGame(game);
     }
     CHECK(press(VK_F1) && readCommand() == Command::None);
+    CHECK(press('R') && readCommand() == Command::None); // 游戏中不能误按换图。
     CHECK(press('D') && readCommand() == Command::Right);
     CHECK(press('F') && readCommand() == Command::Attack);
     CHECK(press(VK_SPACE) && readCommand() == Command::Wait);
@@ -59,8 +65,9 @@ int testWindow() {
     for (GameResult result : {GameResult::Won, GameResult::Lost}) {
         game.result = result;
         renderGame(game);
-        CHECK(press(VK_RETURN));
-        showGameResult(result);
+        CHECK(press('R') && showGameResult(result) == Command::NewMap);
+        CHECK(press(VK_RETURN) && readCommand() == Command::None);
+        CHECK(press(VK_RETURN) && showGameResult(result) == Command::Quit);
     }
     CHECK(press('Q') && readCommand() == Command::Quit);
     CHECK(PostMessageW(window, WM_CLOSE, 0, 0) && readCommand() == Command::Quit);
@@ -86,7 +93,8 @@ int main() {
         CHECK(readCommand() == Command::Quit); // EOF 安全退出。
     }
     {
-        Streams streams("d"); // 文件末尾没有换行仍处理最后一个指令。
+        Streams streams("r\nR\nd"); // 文件末尾没有换行仍处理最后一个指令。
+        CHECK(readCommand() == Command::NewMap && readCommand() == Command::NewMap);
         CHECK(readCommand() == Command::Right);
         CHECK(readCommand() == Command::Quit);
     }

@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <limits>
+#include <random>
 #include <vector>
 
 namespace {
@@ -110,6 +111,53 @@ Map generateMap(int width, int height) {
     return map;
 }
 
+Map generateRandomMap(unsigned seed, std::vector<Point>& rooms) {
+    std::mt19937 random(seed);
+    Map map{MAP_WIDTH, MAP_HEIGHT, std::vector<std::vector<Tile>>(
+        MAP_HEIGHT, std::vector<Tile>(MAP_WIDTH, Tile::Wall))};
+    rooms.clear();
+    // 把内部 28 x 18 格分为 4 列 3 行，每块留一行一列墙，再随机挖房间。
+    for (int row = 0; row < 3; ++row) {
+        for (int col = 0; col < 4; ++col) {
+            int w = 4 + random() % 3;
+            int h = 3 + random() % 3;
+            int left = 1 + col * 7 + random() % (7 - w);
+            int top = 1 + row * 6 + random() % (6 - h);
+            for (int y = top; y < top + h; ++y)
+                for (int x = left; x < left + w; ++x)
+                    map.tiles[y][x] = Tile::Floor;
+            rooms.push_back({left + w / 2, top + h / 2});
+        }
+    }
+
+    // 两点之间挖一条 L 形走廊，随机决定先横走还是先竖走。
+    auto connect = [&](Point p, Point end) {
+        bool horizontal = random() % 2 == 0;
+        while (p != end) {
+            map.tiles[p.y][p.x] = Tile::Floor;
+            if (p.y == end.y || (horizontal && p.x != end.x))
+                p.x += p.x < end.x ? 1 : -1;
+            else
+                p.y += p.y < end.y ? 1 : -1;
+        }
+        map.tiles[end.y][end.x] = Tile::Floor;
+    };
+    // 先连通每一行，相邻两行再各开一条左路和一条右路，避免出现孤岛。
+    for (int i = 0; i < 12; i += 4) {
+        for (int j = i; j < i + 3; ++j) connect(rooms[j], rooms[j + 1]);
+        if (i == 0) continue;
+        for (int side : {0, 2}) {
+            int j = i + side + random() % 2;
+            connect(rooms[j - 4], rooms[j]);
+        }
+    }
+    connect({1, 1}, rooms.front());
+    const Point exit{MAP_WIDTH - 2, MAP_HEIGHT - 2};
+    connect(rooms.back(), exit);
+    map.tiles[exit.y][exit.x] = Tile::Exit;
+    return map;
+}
+
 // 是否在地图内：先验证整张图是合法矩形，再判断坐标范围。
 bool isInside(const Map& map, Point pos) {
     return hasValidShape(map) && pos.x >= 0 && pos.y >= 0 &&
@@ -206,6 +254,16 @@ Path findPath(const Map& map, Point start, Point goal) {
     }
     reversePath(path);
     return path;
+}
+
+Map enemyRoutes(const GameState& game, const Enemy& enemy, Point avoid) {
+    Map routes = game.map;
+    for (const Enemy& other : game.enemies) {
+        if (other.hp > 0 && other.id != enemy.id && isInside(routes, other.pos))
+            routes.tiles[other.pos.y][other.pos.x] = Tile::Wall;
+    }
+    if (isInside(routes, avoid)) routes.tiles[avoid.y][avoid.x] = Tile::Wall;
+    return routes;
 }
 
 // ----------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 #include "game.h"
 #include "ai.h"
 #include "map.h"
+#include <random>
 
 namespace {
 constexpr int POTION_HEAL_AMOUNT = 30;
@@ -90,6 +91,47 @@ GameState createGame() {
     return game;
 }
 
+GameState createRandomGame(unsigned seed) {
+    GameState game;
+    std::vector<Point> rooms;
+    game.map = generateRandomMap(seed, rooms);
+    game.player.pos = {1, 1};
+    std::mt19937 random(seed + 1);
+    // 房间编号如下。三枚晶石分区放置，出生房和出口房留空。
+    //  0  1  2  3
+    //  4  5  6  7
+    //  8  9 10 11
+    int first = random() % 2 ? 1 : 4;
+    int second = 2 + 3 * (random() % 3);
+    int third = random() % 2 ? 7 : 10;
+    int side = first == 1 ? 4 : 1;
+    int bypass = third == 7 ? 10 : 7;
+    const Point a = rooms[first], b = rooms[second], c = rooms[third];
+    game.items = {
+        {a, ItemType::Crystal}, {b, ItemType::Crystal}, {c, ItemType::Crystal},
+        {{a.x - 1, a.y + 1}, ItemType::Heal},
+        {{b.x + 1, b.y + 1}, ItemType::Heal}, {rooms[3], ItemType::Heal},
+        {rooms[side], ItemType::Speed}, {rooms[9], ItemType::Speed},
+        {rooms[second == 5 ? 2 : 5], ItemType::Invisibility},
+        {rooms[bypass], ItemType::Invisibility}
+    };
+
+    // 每个房间中心周围至少有 3 x 3 格空地。巡逻线避开正中的道具。
+    auto addPatrol = [&](int id, EnemyType type, int room, int hp) {
+        Point p = rooms[room];
+        Enemy enemy = makeEnemy(id, type, {p.x + 1, p.y - 1}, hp);
+        enemy.patrolEnd = {p.x - 1, p.y - 1};
+        game.enemies.push_back(enemy);
+    };
+    addPatrol(42, EnemyType::Hunter, first, 100);
+    addPatrol(43, EnemyType::Guardian, second, 100);
+    addPatrol(44, EnemyType::Fleeing, 9, 100);
+    addPatrol(45, EnemyType::Ambusher, 6, 50);
+    addPatrol(46, EnemyType::Guardian, third, 100);
+    addLog(game, "Map #" + std::to_string(seed) + " | Collect 3 crystals and escape.");
+    return game;
+}
+
 bool movePlayer(GameState& game, Point target) {
     if (game.result != GameResult::Running || game.player.hp <= 0 ||
         !isWalkable(game.map, game.player.pos) ||
@@ -131,24 +173,29 @@ void executeAction(GameState& game, int enemyId, const Action& action) {
     Enemy* enemy = findEnemy(game, enemyId);
     if (enemy == nullptr || enemy->hp <= 0 ||
         game.result != GameResult::Running) return;
+    enemy->path.clear();
     switch (action.type) {
     case ActionType::Wait:
         break;
-    case ActionType::Move:
+    case ActionType::Move: {
         // C 拥有实际路径和坐标写权限；即使目标很远，也最多执行一步。
-        enemy->path = findPath(game.map, enemy->pos, action.target);
+        Point avoid{-1, -1};
+        if (enemy->type == EnemyType::Ambusher && enemy->state == EnemyState::Chase)
+            avoid = enemy->perception.seesPlayer ? enemy->perception.playerPos : enemy->memory.lastSeen;
+        enemy->path = findPath(enemyRoutes(game, *enemy, avoid), enemy->pos, action.target);
         if (!enemy->path.empty()) {
             const Point next = enemy->path.front();
             if (moveEnemy(game, enemyId, next)) {
                 enemy->path.erase(enemy->path.begin());
             } else {
-                // 动态实体可能挡住 B 计算出的静态路径，本回合重新规划。
+                // 例如隐身的玩家挡住了去路，下回合再规划。
                 enemy->path.clear();
                 addLog(game, "Enemy " + std::to_string(enemyId) +
                              " movement was blocked.");
             }
         }
         break;
+    }
     case ActionType::Attack:
         if (game.player.hp <= 0 || action.target != game.player.pos ||
             getDistance(enemy->pos, game.player.pos) != 1) {
