@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <limits>
+#include <random>
 #include <vector>
 
 namespace {
@@ -10,6 +11,10 @@ namespace {
 // 方向控制，顺序为：上、右、下、左。！！！
 const int DX[4] = {0, 1, 0, -1};
 const int DY[4] = {-1, 0, 1, 0};
+
+// 内部临时数组的最大长度：地图固定为 30x20（MAP_WIDTH * MAP_HEIGHT = 600）。
+// 如果传入更大的 Map，相关函数会提前返回，避免数组越界。
+constexpr int MAX_CELLS = MAP_WIDTH * MAP_HEIGHT;
 
 // 检查地图是否为合法矩形：行数： height，列数等于 width。
 bool hasValidShape(const Map& map) {
@@ -49,9 +54,8 @@ void reversePath(Path& path) {
 // --------
 // 生成地图
 // --------
-// 尺寸小于 3（减去边框就没有内部空间）返回空 Map，其余返回一张
-// "四周是墙、右下角出口、中间一条竖墙带在 y=5 留口"的固定地图。
-// 同一组参数每次生成的结果完全相同，方便测试。
+// 标准关卡用 # 表示墙，. 表示地面。敌人和道具由 createGame 放置。
+// 中央墙有两道门，北路通向补给室，南路直通伏击区。
 Map generateMap(int width, int height) {
     Map map;
     if (width < 3 || height < 3) return map;
@@ -70,8 +74,36 @@ Map generateMap(int width, int height) {
         map.tiles[y][width - 1] = Tile::Wall;
     }
 
-    // 生成中间竖墙带：x = width/2，只允许 y = 5 这一格通过。
-    if (width >= 12 && height >= 10) {
+    if (width == 30 && height == 20) {
+        static constexpr char layout[20][31] = {
+            "##############################",
+            "#........#.....#......#......#",
+            "#........#.....#..##..#..##..#",
+            "#..............#..#......#...#",
+            "#..##....#.....#..#...#..#...#",
+            "#..####.#####.....###.#..###.#",
+            "#.....#.....#..#......#......#",
+            "###...#.....#..####.#####..###",
+            "#..............#....#........#",
+            "#..#..#.....#..#....#...##...#",
+            "#..#..####.##..#..###...##...#",
+            "#..#........#..#......#......#",
+            "#..####..#..#..####...####.###",
+            "#.....#..#............#......#",
+            "#..#.....####..#..##..#......#",
+            "#..####.....#..#..#..........#",
+            "#.....#..#..#..#..#...#..###.#",
+            "#........#.....#......#......#",
+            "#..##....#.....#..##..#......#",
+            "##############################",
+        };
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                if (layout[y][x] == '#') map.tiles[y][x] = Tile::Wall;
+            }
+        }
+    } else if (width >= 12 && height >= 10) {
+        // 其他尺寸沿用简单地图。
         const int wallX = width / 2;
         for (int y = 2; y < height - 2; ++y) {
             if (y != 5) map.tiles[y][wallX] = Tile::Wall;
@@ -80,6 +112,58 @@ Map generateMap(int width, int height) {
 
     // 出口放在右下角往里的那一格。
     map.tiles[height - 2][width - 2] = Tile::Exit;
+    return map;
+}
+
+Map generateRandomMap(unsigned seed, std::vector<Point>& rooms) {
+    std::mt19937 random(seed);
+    Map map{MAP_WIDTH, MAP_HEIGHT, std::vector<std::vector<Tile>>(
+        MAP_HEIGHT, std::vector<Tile>(MAP_WIDTH, Tile::Wall))};
+    rooms.clear();
+    // 把内部 28 x 18 格分为 4 列 3 行，每块留一行一列墙，再随机挖房间。
+    for (int row = 0; row < 3; ++row) {
+        for (int col = 0; col < 4; ++col) {
+            int w = 4 + random() % 3;
+            int h = 3 + random() % 3;
+            int left = 1 + col * 7 + random() % (7 - w);
+            int top = 1 + row * 6 + random() % (6 - h);
+            for (int y = top; y < top + h; ++y)
+                for (int x = left; x < left + w; ++x)
+                    map.tiles[y][x] = Tile::Floor;
+            rooms.push_back({left + w / 2, top + h / 2});
+        }
+    }
+
+    // 走廊留两格宽，敌人占住其中一格时，玩家仍可从旁边绕过。
+    // 拐角也要留出空间，出口贴着右下边界，不能挖穿外墙。
+    auto connect = [&](Point p, Point end) {
+        bool horizontal = random() % 2 == 0;
+        while (true) {
+            int left = p.x == MAP_WIDTH - 2 ? p.x - 1 : p.x;
+            int top = p.y == MAP_HEIGHT - 2 ? p.y - 1 : p.y;
+            for (int y = top; y <= top + 1; ++y)
+                for (int x = left; x <= left + 1; ++x)
+                    map.tiles[y][x] = Tile::Floor;
+            if (p == end) break;
+            if (p.y == end.y || (horizontal && p.x != end.x))
+                p.x += p.x < end.x ? 1 : -1;
+            else
+                p.y += p.y < end.y ? 1 : -1;
+        }
+    };
+    // 先连通每一行，相邻两行再各开一条左路和一条右路，避免出现孤岛。
+    for (int i = 0; i < 12; i += 4) {
+        for (int j = i; j < i + 3; ++j) connect(rooms[j], rooms[j + 1]);
+        if (i == 0) continue;
+        for (int side : {0, 2}) {
+            int j = i + side + random() % 2;
+            connect(rooms[j - 4], rooms[j]);
+        }
+    }
+    connect({1, 1}, rooms.front());
+    const Point exit{MAP_WIDTH - 2, MAP_HEIGHT - 2};
+    connect(rooms.back(), exit);
+    map.tiles[exit.y][exit.x] = Tile::Exit;
     return map;
 }
 
@@ -138,7 +222,8 @@ Path findPath(const Map& map, Point start, Point goal) {
 
     // 把整张地图看成一排格子，编号 0 .. width*height-1。
     const long long cellCount64 = static_cast<long long>(map.width) * map.height;
-    if (cellCount64 > 20000000LL) return path;  // 防御超大地图撑爆内存
+    // 下面用的临时数组长度是 MAX_CELLS；更大的地图直接返回空路径。
+    if (cellCount64 > MAX_CELLS) return path;
     const int cellCount = static_cast<int>(cellCount64);
 
     const int startIndex = indexOf(map, start);
@@ -146,18 +231,26 @@ Path findPath(const Map& map, Point start, Point goal) {
 
     // parent：每个格子是从哪个格子走过来的；-1 表示还没访问。
     // visited：是否进过队列，防止来回绕圈。
-    // queue：先进先出的队列，用 vector + head 下标模拟。
-    std::vector<int> parent(static_cast<std::size_t>(cellCount), -1);
-    std::vector<char> visited(static_cast<std::size_t>(cellCount), 0);
-    std::vector<int> queue;
-    queue.reserve(static_cast<std::size_t>(cellCount));
+    // queue：先进先出的队列，用普通数组 + head/tail 下标模拟。
+    int parent[MAX_CELLS];
+    char visited[MAX_CELLS];
+    int queue[MAX_CELLS];
 
+    for (int i = 0; i < cellCount; ++i) {
+        parent[i] = -1;
+        visited[i] = 0;
+    }
+
+    int head = 0;   // 队头
+    int tail = 0;   // 下一个空位
     visited[startIndex] = 1;
-    queue.push_back(startIndex);
+    queue[tail] = startIndex;
+    ++tail;
 
     bool reached = false;
-    for (std::size_t head = 0; head < queue.size(); ++head) {
+    while (head < tail) {
         const int current = queue[head];
+        ++head;
         if (current == goalIndex) { reached = true; break; }
 
         const Point cur = pointOf(map, current);
@@ -168,7 +261,8 @@ Path findPath(const Map& map, Point start, Point goal) {
             if (visited[nextIndex]) continue;
             visited[nextIndex] = 1;
             parent[nextIndex] = current;
-            queue.push_back(nextIndex);
+            queue[tail] = nextIndex;
+            ++tail;
         }
     }
     if (!reached) return path;
@@ -181,43 +275,66 @@ Path findPath(const Map& map, Point start, Point goal) {
     return path;
 }
 
-// ----------------------------------------------------------------------------
-// 安全点：在所有"能走、能到达、离 danger 至少 2 格"的格子里打分，
-// 取分数最高的一个。分数 = 距离 * 4 + 周围墙数 * 2。
-// 一个都没有时返回起点 from（它本身可走）；起点不可走返回 {-1,-1}。
-// ----------------------------------------------------------------------------
+Map enemyRoutes(const GameState& game, const Enemy& enemy, Point avoid) {
+    Map routes = game.map;
+    for (const Enemy& other : game.enemies) {
+        if (other.hp > 0 && other.id != enemy.id && isInside(routes, other.pos))
+            routes.tiles[other.pos.y][other.pos.x] = Tile::Wall;
+    }
+    if (isInside(routes, avoid)) routes.tiles[avoid.y][avoid.x] = Tile::Wall;
+    return routes;
+}
+
+// 安全点：找离 danger 距离为 8、7、6、5 格 逐圈找；
+// 每圈内按 y 从小到大、同一行 x 从小到大扫描
+// 找到第一个"可走且能从 from 走到"的格子就立刻返回
+// 5~8 圈里都没有合适格子时返回 from
 Point findSafePoint(const Map& map, Point from, Point danger) {
     if (!isWalkable(map, from)) return Point{-1, -1};
+    // 临时数组按 MAP_WIDTH * MAP_HEIGHT 比它大的地图不在此函数支持范围内。
+    if (map.width > MAP_WIDTH || map.height > MAP_HEIGHT) return from;
 
-    Point best = from;
-    int bestScore = -1;
+    //标记从 from 能走到的所有格子
+    char reachable[MAP_HEIGHT][MAP_WIDTH];
+    Point queue[MAX_CELLS];
 
-    for (int y = 1; y < map.height - 1; ++y) {
-        for (int x = 1; x < map.width - 1; ++x) {
-            const Point cand{x, y};
-            if (!isWalkable(map, cand)) continue;
+    //把地图实际范围先全部置 0
+    for (int y = 0; y < map.height; ++y) {
+        for (int x = 0; x < map.width; ++x) {
+            reachable[y][x] = 0;
+        }
+    }
 
-            const int dist = getDistance(cand, danger);
-            if (dist < 2) continue;  // 不站在危险源旁边
+    int head = 0; 
+    int tail = 0;
+    reachable[from.y][from.x] = 1;
+    queue[tail] = from;
+    ++tail;
 
-            const bool reachable =
-                (cand == from) || !findPath(map, from, cand).empty();
-            if (!reachable) continue;
+    while (head < tail) {
+        const Point cur = queue[head];
+        ++head;
+        for (int d = 0; d < 4; ++d) {
+            const Point next{cur.x + DX[d], cur.y + DY[d]};
+            if (!isWalkable(map, next)) continue;
+            if (reachable[next.y][next.x]) continue;
+            reachable[next.y][next.x] = 1;
+            queue[tail] = next;
+            ++tail;
+        }
+    }
 
-            // 周围四格中有几格是墙：墙越多越有掩体。
-            int walls = 0;
-            for (int d = 0; d < 4; ++d) {
-                if (!isWalkable(map, Point{cand.x + DX[d], cand.y + DY[d]})) ++walls;
-            }
-
-            const int score = dist * 4 + walls * 2;
-            if (score > bestScore) {
-                bestScore = score;
-                best = cand;
+    // 距离 8 到 5：远的优先；每圈按固定顺序扫描
+    for (int dist = 8; dist >= 5; --dist) {
+        for (int y = 0; y < map.height; ++y) {
+            for (int x = 0; x < map.width; ++x) {
+                if (!reachable[y][x]) continue;
+                if (getDistance(Point{x, y}, danger) != dist) continue;
+                return Point{x, y};
             }
         }
     }
-    return best;
+    return from;
 }
 
 // 伏击点：在 target 周围半径 3 内找能到达、从 target看不到的格

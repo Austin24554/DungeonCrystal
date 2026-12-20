@@ -8,8 +8,11 @@
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
+#include <imm.h>
 #endif
 
 namespace {
@@ -213,6 +216,8 @@ struct Window {
     HDC buffer = nullptr;
     HBITMAP bitmap = nullptr;
     HGDIOBJ original = nullptr;
+    HIMC imeContext = nullptr;
+    bool imeDetached = false;
     bool menu = true;
     bool closing = false;
 };
@@ -444,14 +449,14 @@ void drawMenu(GameResult result) {
     label(144, 313, 480, start ? mission : won ? L"晶石已带出地牢" : L"生命值已耗尽", muted, 18, true);
     box(257, 365, 254, 48, aqua);
     label(257, 375, 254, start ? L"Enter   进入地牢" : L"Enter   结束游戏", ink, 19, true);
-    label(144, 434, 480, L"Q   退出游戏", muted, 15, true);
+    label(144, 432, 480, L"R   换一张随机地图       Q   退出游戏", aqua, 16, true);
 }
 
 void drawWindow(const GameState& game, const Enemy* focus) {
     box(0, 0, canvasW, canvasH, ink);
     icon('*', 24, 20, 37);
     label(73, 18, 160, L"地牢夺晶", white, 27);
-    label(215, 30, 285, L"D U N G E O N    C R Y S T A L", muted, 14);
+    label(215, 30, 285, L"随机地牢    /    R 换图（菜单内）", muted, 15);
     label(574, 26, 185, L"回合   " + std::to_wstring(game.turn), white, 19);
     label(766, 26, 270, view.debug ? L"AI 调试    /    全图" :
           view.fog ? L"迷雾    /    照明 " + std::to_wstring(lightRadius) + L" 格" :
@@ -506,7 +511,10 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
 }
 
 void destroyWindow() {
-    if (win.handle) DestroyWindow(win.handle);
+    if (win.handle) {
+        if (win.imeDetached) ImmAssociateContext(win.handle, win.imeContext);
+        DestroyWindow(win.handle);
+    }
     if (win.original) SelectObject(win.buffer, win.original);
     if (win.bitmap) DeleteObject(win.bitmap);
     if (win.buffer) DeleteDC(win.buffer);
@@ -537,11 +545,14 @@ bool openWindow() {
     if (width <= 0) return false;
     RECT r{0, 0, width, width * canvasH / canvasW};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    win.handle = CreateWindowExW(0, wc.lpszClassName, L"地牢夺晶  |  DungeonCrystal",
+    win.handle = CreateWindowExW(0, wc.lpszClassName, L"地牢夺晶  |  随机地牢",
                                  WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                                  r.right - r.left, r.bottom - r.top, nullptr, nullptr,
                                  wc.hInstance, nullptr);
     if (!win.handle) return false;
+    // 游戏按键必须直接交给窗口，不能先被中文输入法当作拼音字母处理。
+    win.imeContext = ImmAssociateContext(win.handle, nullptr);
+    win.imeDetached = win.imeContext != nullptr;
     HDC dc = GetDC(win.handle);
     win.buffer = CreateCompatibleDC(dc);
     win.bitmap = CreateCompatibleBitmap(dc, canvasW, canvasH);
@@ -553,6 +564,8 @@ bool openWindow() {
     SetBkMode(win.buffer, TRANSPARENT);
     box(0, 0, canvasW, canvasH, ink);
     ShowWindow(win.handle, SW_SHOW);
+    SetForegroundWindow(win.handle);
+    SetFocus(win.handle);
     return true;
 }
 
@@ -561,9 +574,27 @@ Command windowCommand(bool finished = false) {
     MSG msg{};
     while (!win.closing && GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (msg.hwnd == win.handle && msg.message == WM_KEYDOWN) {
-            if (msg.lParam & (1L << 30)) continue; // 屏蔽按住按键产生的重复消息。
-            const int key = static_cast<int>(msg.wParam);
+            int key = static_cast<int>(msg.wParam);
+            // 个别输入法即使未完全关闭上下文，也会把原始键包装成
+            // VK_PROCESSKEY；取回真实按键，避免 WASD 被静默丢弃。
+            if (key == VK_PROCESSKEY) key = static_cast<int>(ImmGetVirtualKey(win.handle));
+            if (key == 0) continue;
+            switch (key) {
+            case VK_UP: key = 'W'; break;
+            case VK_DOWN: key = 'S'; break;
+            case VK_LEFT: key = 'A'; break;
+            case VK_RIGHT: key = 'D'; break;
+            default: break;
+            }
+            const bool repeated = (msg.lParam & (1L << 30)) != 0;
+            if (repeated && key != 'W' && key != 'w' && key != 'A' && key != 'a' &&
+                key != 'S' && key != 's' && key != 'D' && key != 'd') continue;
             if (key == 'Q') return Command::Quit;
+            if (key == 'R' && (win.menu || finished)) {
+                view = {};
+                win.menu = true;
+                return Command::NewMap;
+            }
             if (finished) {
                 if (key == VK_RETURN || key == VK_ESCAPE) return Command::Quit;
                 continue;
@@ -605,7 +636,7 @@ void initUI() {
 #endif
         std::cout << roster;
     std::cout << "WASD move | F attack | Space wait | Q quit\n"
-              << "V fog | F1 AI (full map) | T next enemy\n"
+              << "V fog | F1 AI (full map) | T next enemy | R new map\n"
               << "Type a command, then Enter. Invalid input costs no turn.\n"
               << "# wall  . floor  E exit  P player  * crystal\n"
               << "H hunter  G guardian  A ambusher  R fleeing\n"
@@ -634,14 +665,18 @@ Command readCommand() {
     // 保留单独的空格作为等待，兼容重定向的 CRLF。
     if (!line.empty() && line.back() == '\r') line.pop_back();
     if (line == "F1" || line == "f1") return keyCommand('1');
+    if (line == "R" || line == "r") {
+        view = {};
+        return Command::NewMap;
+    }
     return line.size() == 1 ? keyCommand(line.front()) : Command::None;
 }
 
-void showGameResult(GameResult result) {
+Command showGameResult(GameResult result) {
 #ifdef _WIN32
     if (win.handle) {
-        if (result == GameResult::Won || result == GameResult::Lost) windowCommand(true);
-        return;
+        if (result == GameResult::Won || result == GameResult::Lost) return windowCommand(true);
+        return Command::Quit;
     }
 #endif
     switch (result) {
@@ -650,6 +685,7 @@ void showGameResult(GameResult result) {
     case GameResult::Lost: std::cout << "You lost.\n"; break;
     case GameResult::Quit: std::cout << "Game ended: Quit.\n"; break;
     }
+    return Command::Quit;
 }
 
 void closeUI() {

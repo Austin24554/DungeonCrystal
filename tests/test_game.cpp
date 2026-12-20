@@ -8,11 +8,11 @@
  * 测试仍然使用宏和普通函数。
  * 条件不成立时，fprintf 输出文件名行号，然后测试程序返回 1。
  */
-#define CHECK(condition)                                            \
+#define CHECK(...)                                                  \
     do {                                                            \
-        if (!(condition)) {                                         \
+        if (!(__VA_ARGS__)) {                                       \
             fprintf(stderr, "FAIL line %d: %s\n",                  \
-                    __LINE__, #condition);                          \
+                    __LINE__, #__VA_ARGS__);                        \
             return 1;                                               \
         }                                                           \
     } while (0)
@@ -57,36 +57,68 @@ static int containsText(const std::string& text, const char *part) {
     return strstr(text.c_str(), part) != NULL;
 }
 
-static int checkInitialWorld() {
-    GameState game = createGame();
-    Enemy originalEnemy;
-
+static int checkInitialWorld(const GameState& game) {
     CHECK(game.map.width == 30 && game.map.height == 20);
-    CHECK(game.player.hp == 100);
-    CHECK(game.player.attack == 25);
-    CHECK(game.player.crystals == 0);
+    CHECK(game.player.hp == 100 && game.player.attack == 8 &&
+          game.player.crystals == 0);
     CHECK(isWalkable(game.map, game.player.pos));
-    CHECK((int)game.enemies.size() == 1);
-    CHECK((int)game.items.size() == 3);
+    CHECK(game.enemies.size() == 5 && game.items.size() == 10);
+    int hunters = 0, guards = 0, ambushers = 0, fleeing = 0;
+    for (std::size_t i = 0; i < game.enemies.size(); ++i) {
+        const Enemy& enemy = game.enemies[i];
+        CHECK(enemy.pos == enemy.home && enemy.pos == enemy.goal);
+        CHECK(!findPath(game.map, game.player.pos, enemy.pos).empty());
+        CHECK(game.map.tiles[enemy.pos.y][enemy.pos.x] == Tile::Floor);
+        for (std::size_t j = 0; j < i; ++j) {
+            CHECK(enemy.id != game.enemies[j].id && enemy.pos != game.enemies[j].pos);
+        }
+        hunters += enemy.type == EnemyType::Hunter;
+        guards += enemy.type == EnemyType::Guardian;
+        ambushers += enemy.type == EnemyType::Ambusher;
+        fleeing += enemy.type == EnemyType::Fleeing;
+    }
+    CHECK(hunters == 1 && guards == 2 && ambushers == 1 && fleeing == 1);
 
-    originalEnemy = game.enemies[0];
-    CHECK(originalEnemy.id == 42);
-    CHECK(originalEnemy.hp == 100);
-    CHECK(originalEnemy.attack == 10);
-    CHECK(isWalkable(game.map, originalEnemy.pos));
-    CHECK(!samePoint(originalEnemy.pos, game.player.pos));
+    const Enemy originalEnemy = game.enemies.front();
+    CHECK(originalEnemy.id == 42 && originalEnemy.hp == 100 &&
+          originalEnemy.attack == 10);
+    CHECK(isWalkable(game.map, originalEnemy.pos) &&
+          originalEnemy.pos != game.player.pos);
+    int crystals = 0, heals = 0, speeds = 0, invisible = 0;
+    for (std::size_t i = 0; i < game.items.size(); ++i) {
+        const Item& item = game.items[i];
+        CHECK(!item.collected && !findPath(game.map, game.player.pos, item.pos).empty());
+        CHECK(game.map.tiles[item.pos.y][item.pos.x] == Tile::Floor);
+        for (const Enemy& enemy : game.enemies) CHECK(item.pos != enemy.pos);
+        crystals += item.type == ItemType::Crystal;
+        heals += item.type == ItemType::Heal;
+        speeds += item.type == ItemType::Speed;
+        invisible += item.type == ItemType::Invisibility;
+        for (std::size_t j = i + 1; j < game.items.size(); ++j)
+            CHECK(game.items[i].pos != game.items[j].pos);
+    }
+    CHECK(crystals == REQUIRED_CRYSTALS && heals == 3 && speeds == 2 && invisible == 2);
+    return 0;
+}
 
-    for (int i = 0; i < (int)game.items.size(); i++) {
-        Item *item = &game.items[i];
-
-        CHECK(isWalkable(game.map, item->pos));
-        CHECK(!samePoint(item->pos, game.player.pos));
-        CHECK(!samePoint(item->pos, originalEnemy.pos));
-        CHECK(item->type == ItemType::Crystal);
-        CHECK(!item->collected);
-
-        for (int j = i + 1; j < (int)game.items.size(); j++) {
-            CHECK(!samePoint(item->pos, game.items[j].pos));
+int checkRandomLevels() {
+    CHECK(createRandomGame(5).map.tiles == createRandomGame(5).map.tiles);
+    CHECK(createRandomGame(5).map.tiles != createRandomGame(6).map.tiles);
+    for (unsigned seed = 0; seed < 1000; ++seed) {
+        GameState game = createRandomGame(seed);
+        CHECK(checkInitialWorld(game) == 0);
+        CHECK(game.player.pos == Point{1, 1});
+        CHECK(game.map.tiles[18][28] == Tile::Exit);
+        for (int x = 0; x < MAP_WIDTH; ++x) {
+            CHECK(game.map.tiles[0][x] == Tile::Wall);
+            CHECK(game.map.tiles[MAP_HEIGHT - 1][x] == Tile::Wall);
+        }
+        for (const auto& row : game.map.tiles)
+            CHECK(row.front() == Tile::Wall && row.back() == Tile::Wall);
+        CHECK(!findPath(game.map, game.player.pos, {28, 18}).empty());
+        for (const Enemy& enemy : game.enemies) {
+            CHECK(getDistance(enemy.home, game.player.pos) > enemy.viewRange);
+            CHECK(findPath(game.map, enemy.home, enemy.patrolEnd).size() == 2);
         }
     }
     return 0;
@@ -151,9 +183,8 @@ static int checkMovementAndTurnContract() {
     game.enemies.push_back(makeEnemy(99, target));
     CHECK(!moveEnemy(game, 42, target));
 
-    game.enemies[1].hp = 0;
+    game.enemies.back().hp = 0;
     CHECK(moveEnemy(game, 42, target));
-
     game.enemies[0].hp = 0;
     target = makePoint(8, 4);
     CHECK(!moveEnemy(game, 42, target));
@@ -194,8 +225,6 @@ static int checkMovementAndTurnContract() {
 static int checkPlayerAttack() {
     GameState miss = createGame();
     GameState damage;
-    GameState choose;
-    int logCount;
 
     updateGame(miss, Command::Attack);
     CHECK(miss.enemies[0].hp == 100);
@@ -206,28 +235,45 @@ static int checkPlayerAttack() {
     damage.player.pos = makePoint(5, 3);
     damage.enemies[0].pos = makePoint(6, 3);
     updateGame(damage, Command::Attack);
-    CHECK(damage.enemies[0].hp == 75);
+    CHECK(damage.enemies.front().hp == 92);
     CHECK(damage.turn == 1);
 
-    for (int i = 1; i < 4; i++) {
+    // 不喝药一直换血，玩家先倒下。
+    for (int i = 1; i < 10; ++i) updateGame(damage, Command::Attack);
+    CHECK(damage.result == GameResult::Lost && damage.enemies.front().hp == 20);
+
+    // 每挨三下退一步捡药，让猎人跟上，三瓶药都不溢出。
+    damage = createGame();
+    damage.player.pos = {6, 3};
+    damage.enemies = {makeEnemy(42, {7, 3})};
+    damage.items = {{{5, 3}, ItemType::Heal}, {{4, 3}, ItemType::Heal},
+                    {{3, 3}, ItemType::Heal}};
+    for (int i = 1; i <= 13; ++i) {
         updateGame(damage, Command::Attack);
+        if (i <= 9 && i % 3 == 0) updateGame(damage, Command::Left);
     }
-    CHECK(damage.enemies[0].hp == 0);
-    CHECK(containsText(damage.logs.back(), "defeated"));
-
-    logCount = (int)damage.logs.size();
+    CHECK(damage.result == GameResult::Running && damage.player.hp == 70);
+    CHECK(damage.enemies.front().hp == 0);
+    CHECK(damage.logs.back().find("defeated") != std::string::npos);
+    const auto logCount = damage.logs.size();
     updateGame(damage, Command::Attack);
-    CHECK(damage.enemies[0].hp == 0);
-    CHECK((int)damage.logs.size() == logCount + 1);
+    CHECK(damage.enemies.front().hp == 0);
+    CHECK(damage.logs.size() == logCount + 1);
 
-    choose = createGame();
-    choose.player.pos = makePoint(5, 3);
-    choose.enemies[0].pos = makePoint(6, 3);
-    choose.enemies.push_back(makeEnemy(7, makePoint(5, 4)));
-    choose.enemies[1].hp = 50;
+    damage.enemies.push_back(makeEnemy(43, {4, 3}));
+    for (int i = 0; i < 6; ++i) updateGame(damage, Command::Attack);
+    CHECK(damage.player.hp == 10 && damage.enemies.back().hp == 52);
+    updateGame(damage, Command::Attack);
+    CHECK(damage.result == GameResult::Lost && damage.enemies.back().hp == 44);
+
+    GameState choose = createGame();
+    choose.player.pos = {5, 3};
+    choose.enemies.front().pos = {6, 3};
+    choose.enemies.push_back(makeEnemy(7, {5, 4}));
+    choose.enemies.back().hp = 50;
     playerAttack(choose);
-    CHECK(choose.enemies[0].hp == 100);
-    CHECK(choose.enemies[1].hp == 25);
+    CHECK(choose.enemies.front().hp == 100);
+    CHECK(choose.enemies.back().hp == 42);
     return 0;
 }
 
@@ -361,6 +407,73 @@ static int checkItemsAndEffects() {
     return 0;
 }
 
+static int checkSpeedMovement() {
+    GameState game = createGame();
+    game.enemies.clear();
+    game.player.pos = {12, 13};
+    updateGame(game, Command::Right);
+    CHECK(game.player.pos == Point{13, 13} && game.player.speedTurns == 5);
+    updateGame(game, Command::Right);
+    CHECK(game.player.pos == Point{15, 13} && game.turn == 2);
+    CHECK(game.player.speedTurns == 4);
+    game.player.pos = {3, 1};
+    updateGame(game, Command::Right);
+    CHECK(game.player.pos == Point{4, 1} && game.player.crystals == 1);
+    game.player.pos = {7, 1};
+    updateGame(game, Command::Right);
+    CHECK(game.player.pos == Point{8, 1}); // 第二格是墙。
+    game.enemies.push_back(makeEnemy(9, {6, 1}));
+    updateGame(game, Command::Left);
+    CHECK(game.player.pos == Point{7, 1} && game.player.hp == 90);
+    game.enemies.clear();
+    updateGame(game, Command::Left);
+    CHECK(game.player.pos == Point{5, 1} && game.player.speedTurns == 0);
+    updateGame(game, Command::Left);
+    CHECK(game.player.pos == Point{4, 1} && game.player.crystals == 1);
+    return 0;
+}
+
+// 用实际按键验证两条固定路线。全程不攻击，只靠走位、等待和自动拾取。
+static int checkLevelRoutes() {
+    GameState game;
+    auto play = [&](const std::string& keys) {
+        for (char key : keys) {
+            switch (key) {
+            case 'w': updateGame(game, Command::Up); break;
+            case 's': updateGame(game, Command::Down); break;
+            case 'a': updateGame(game, Command::Left); break;
+            case 'd': updateGame(game, Command::Right); break;
+            case ' ': updateGame(game, Command::Wait); break;
+            }
+        }
+    };
+    for (bool north : {true, false}) {
+        game = createGame();
+        play("dddssaasssddss");
+        CHECK(game.player.invisibleTurns == 4);
+        play("ddddwwddss");
+        CHECK(game.player.crystals == 2);
+        play("ssssdsdd");
+        CHECK(game.player.speedTurns == 5);
+        if (north) {
+            play("www  swwwdddd");
+            CHECK(game.player.pos == Point{17, 5});
+            play("wwddsdddsssddsssssssss");
+        } else {
+            play("ddd");
+            CHECK(game.player.pos == Point{19, 13});
+            play("wdwddsdddssss");
+        }
+        play("aassdddds");
+        CHECK(game.result == GameResult::Won && game.player.hp > 0);
+    }
+    game = createRandomGame(3);
+    play("sddsssdsssssdawwwwwwdddddddddswdsddddddsddssssaaaaasaasssssddddddssdddsd");
+    CHECK(game.result == GameResult::Won && game.player.hp > 0);
+    for (const Enemy& enemy : game.enemies) CHECK(enemy.hp == enemy.maxHp);
+    return 0;
+}
+
 static int checkGameResults() {
     GameState running = createGame();
     GameState win = createGame();
@@ -398,12 +511,15 @@ static int checkGameResults() {
 }
 
 int main() {
-    if (checkInitialWorld() != 0) return 1;
+    if (checkInitialWorld(createGame()) != 0) return 1;
+    if (checkRandomLevels() != 0) return 1;
     if (checkMovementAndTurnContract() != 0) return 1;
     if (checkPlayerAttack() != 0) return 1;
     if (checkEnemyActions() != 0) return 1;
     if (checkEnemyEvenTurnMovement() != 0) return 1;
     if (checkItemsAndEffects() != 0) return 1;
+    if (checkSpeedMovement() != 0) return 1;
+    if (checkLevelRoutes() != 0) return 1;
     if (checkGameResults() != 0) return 1;
 
     printf("PASS core movement, combat, items, turn order and victory rules.\n");

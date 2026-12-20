@@ -7,7 +7,9 @@
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #endif
 
@@ -44,6 +46,13 @@ int testWindow() {
     auto press = [window](int key) {
         return PostMessageW(window, WM_KEYDOWN, key, 1) != FALSE;
     };
+    auto pressAgain = [window](int key) {
+        // bit 30 是 Windows 对长按自动重复产生的 WM_KEYDOWN 标记。
+        return PostMessageW(window, WM_KEYDOWN, key, 1 | (1 << 30)) != FALSE;
+    };
+    CHECK(press('R') && readCommand() == Command::NewMap);
+    game = createRandomGame(12);
+    renderGame(game);
     // 菜单不能让玩家移动。先排入 Enter，避免在菜单里等待真人操作。
     CHECK(press('W') && press(VK_RETURN) && readCommand() == Command::None);
     for (int key : {'V', '1', 'T', '1', 'V'}) {
@@ -51,7 +60,13 @@ int testWindow() {
         renderGame(game);
     }
     CHECK(press(VK_F1) && readCommand() == Command::None);
+    CHECK(press('R') && readCommand() == Command::None); // 游戏中不能误按换图。
     CHECK(press('D') && readCommand() == Command::Right);
+    CHECK(pressAgain('D') && readCommand() == Command::Right);
+    CHECK(pressAgain(VK_UP) && readCommand() == Command::Up);
+    CHECK(press(VK_LEFT) && readCommand() == Command::Left);
+    CHECK(press(VK_DOWN) && readCommand() == Command::Down);
+    CHECK(press(VK_RIGHT) && readCommand() == Command::Right);
     CHECK(press('F') && readCommand() == Command::Attack);
     CHECK(press(VK_SPACE) && readCommand() == Command::Wait);
     CHECK(press(VK_ESCAPE) && readCommand() == Command::None);
@@ -59,8 +74,9 @@ int testWindow() {
     for (GameResult result : {GameResult::Won, GameResult::Lost}) {
         game.result = result;
         renderGame(game);
-        CHECK(press(VK_RETURN));
-        showGameResult(result);
+        CHECK(press('R') && showGameResult(result) == Command::NewMap);
+        CHECK(press(VK_RETURN) && readCommand() == Command::None);
+        CHECK(press(VK_RETURN) && showGameResult(result) == Command::Quit);
     }
     CHECK(press('Q') && readCommand() == Command::Quit);
     CHECK(PostMessageW(window, WM_CLOSE, 0, 0) && readCommand() == Command::Quit);
@@ -86,7 +102,8 @@ int main() {
         CHECK(readCommand() == Command::Quit); // EOF 安全退出。
     }
     {
-        Streams streams("d"); // 文件末尾没有换行仍处理最后一个指令。
+        Streams streams("r\nR\nd"); // 文件末尾没有换行仍处理最后一个指令。
+        CHECK(readCommand() == Command::NewMap && readCommand() == Command::NewMap);
         CHECK(readCommand() == Command::Right);
         CHECK(readCommand() == Command::Quit);
     }
@@ -113,19 +130,22 @@ int main() {
         // 分割出实际地图行检查实体，而非只在图例中找到字符就算显示通过。
         std::istringstream lines(text);
         std::string line;
-        int rows = 0, player = 0, enemy = 0, crystal = 0, exit = 0;
+        int rows = 0, player = 0, enemy = 0, crystal = 0, exit = 0, potions = 0;
         while (std::getline(lines, line)) {
             if (line.size() != 30 || line.front() != '#') continue;
             ++rows;
             for (char symbol : line) {
-                player += symbol == 'P'; enemy += symbol == 'H';
+                player += symbol == 'P';
+                enemy += symbol == 'H' || symbol == 'G' || symbol == 'A' || symbol == 'R';
+                potions += symbol == '+' || symbol == 'I' || symbol == 'S';
                 crystal += symbol == '*'; exit += symbol == 'E';
             }
         }
-        CHECK(rows == 20 && player == 1 && enemy == 1 && crystal == 3 && exit == 1);
+        CHECK(rows == 20 && player == 1 && enemy == 5 && crystal == 3 && exit == 1);
+        CHECK(potions == 7);
         CHECK(game.map.tiles == tilesBefore && game.player.pos == playerBefore);
         CHECK(game.logs == logsBefore && game.player.hp == 100 && game.turn == 0);
-        CHECK(game.items.size() == 3 && !game.items.front().collected);
+        CHECK(game.items.size() == 10 && !game.items.front().collected);
         CHECK(game.enemies.front().pos == Point{6, 3} && game.enemies.front().hp == 100);
         game.map.tiles[0].clear();
         renderGame(game);

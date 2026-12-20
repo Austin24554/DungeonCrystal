@@ -2,6 +2,7 @@
 #include "common.h"
 
 GameState createGame();
+GameState createRandomGame(unsigned seed);
 void updateGame(GameState& game, Command command);
 bool movePlayer(GameState& game, Point target);
 bool moveEnemy(GameState& game, int enemyId, Point target);

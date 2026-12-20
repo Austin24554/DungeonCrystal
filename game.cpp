@@ -1,6 +1,7 @@
 #include "game.h"
 #include "ai.h"
 #include "map.h"
+#include <random>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -133,8 +134,37 @@ static void dealDamage(int *hp, int damage) {
 }
 
 static void tickTemporaryEffects(GameState& game) {
-    if (game.player.speedTurns > 0) game.player.speedTurns--;
     if (game.player.invisibleTurns > 0) game.player.invisibleTurns--;
+}
+
+static Enemy makeEnemy(int id, EnemyType type, Point home,
+                       int hp = ENEMY_MAX_HP) {
+    Enemy enemy;
+    enemy.id = id;
+    enemy.type = type;
+    enemy.hp = enemy.maxHp = hp;
+    enemy.pos = enemy.home = enemy.goal = home;
+    return enemy;
+}
+
+static void walkPlayer(GameState& game, Point direction) {
+    int steps = game.player.speedTurns > 0 ? 2 : 1;
+
+    for (int i = 0; i < steps; i++) {
+        Point pos = game.player.pos;
+        Point next = makePoint(pos.x + direction.x, pos.y + direction.y);
+
+        if (!movePlayer(game, next)) {
+            if (i == 0) addLog(game, "Blocked.");
+            return;
+        }
+        // 加速时也不能越过出口或道具，拾取和胜负由回合流程统一处理。
+        if (game.map.tiles[next.y][next.x] == Tile::Exit) return;
+        for (int j = 0; j < (int)game.items.size(); j++) {
+            if (!game.items[j].collected &&
+                samePoint(game.items[j].pos, next)) return;
+        }
+    }
 }
 
 /* 只负责把已经存在的 C 字符串转换成公共接口要求的 std::string。 */
@@ -144,38 +174,71 @@ static void addCStringLog(GameState& game, const char *text) {
 
 GameState createGame() {
     GameState game;
-    Point playerStart = makePoint(1, 1);
-    Point enemyStart = makePoint(6, 3);
-
-    Enemy enemy;
-    Item initialItems[3];
-
     game.map = generateMap(MAP_WIDTH, MAP_HEIGHT);
-    game.player.pos = playerStart;
-
-    enemy.id = 42;
-    enemy.pos = enemyStart;
-    enemy.home = enemyStart;
-    enemy.goal = enemyStart;
-    game.enemies.push_back(enemy);
-
-    initialItems[0].pos = makePoint(4, 1);
-    initialItems[0].type = ItemType::Crystal;
-    initialItems[0].collected = false;
-
-    initialItems[1].pos = makePoint(10, 8);
-    initialItems[1].type = ItemType::Crystal;
-    initialItems[1].collected = false;
-
-    initialItems[2].pos = makePoint(24, 15);
-    initialItems[2].type = ItemType::Crystal;
-    initialItems[2].collected = false;
-
-    for (int i = 0; i < 3; i++) {
-        game.items.push_back(initialItems[i]);
-    }
-
+    game.player.pos = makePoint(1, 1);
+    game.enemies = {
+        makeEnemy(42, EnemyType::Hunter, makePoint(6, 3)),
+        makeEnemy(43, EnemyType::Guardian, makePoint(11, 8)),
+        makeEnemy(44, EnemyType::Fleeing, makePoint(7, 13)),
+        // 伏击者与东侧守卫相距 6 格，可以互相传递情报。
+        // 南路可能同时被三人夹击，伏击者只有普通敌人一半的血量。
+        makeEnemy(45, EnemyType::Ambusher, makePoint(21, 13), 50),
+        makeEnemy(46, EnemyType::Guardian, makePoint(25, 15))
+    };
+    game.items = {
+        {makePoint(4, 1), ItemType::Crystal},
+        {makePoint(10, 8), ItemType::Crystal},
+        {makePoint(24, 15), ItemType::Crystal},
+        {makePoint(7, 5), ItemType::Heal},
+        {makePoint(8, 15), ItemType::Heal},
+        {makePoint(26, 8), ItemType::Heal},
+        {makePoint(17, 5), ItemType::Speed},
+        {makePoint(13, 13), ItemType::Speed},
+        {makePoint(4, 8), ItemType::Invisibility},
+        {makePoint(19, 11), ItemType::Invisibility}
+    };
     addCStringLog(game, "Collect 3 crystals, then reach the exit.");
+    return game;
+}
+
+GameState createRandomGame(unsigned seed) {
+    GameState game;
+    std::vector<Point> rooms;
+    game.map = generateRandomMap(seed, rooms);
+    game.player.pos = {1, 1};
+    std::mt19937 random(seed + 1);
+    // 房间编号如下。三枚晶石分区放置，出生房和出口房留空。
+    //  0  1  2  3
+    //  4  5  6  7
+    //  8  9 10 11
+    int first = random() % 2 ? 1 : 4;
+    int second = 2 + 3 * (random() % 3);
+    int third = random() % 2 ? 7 : 10;
+    int side = first == 1 ? 4 : 1;
+    int bypass = third == 7 ? 10 : 7;
+    const Point a = rooms[first], b = rooms[second], c = rooms[third];
+    game.items = {
+        {a, ItemType::Crystal}, {b, ItemType::Crystal}, {c, ItemType::Crystal},
+        {{a.x - 1, a.y + 1}, ItemType::Heal},
+        {{b.x + 1, b.y + 1}, ItemType::Heal}, {rooms[3], ItemType::Heal},
+        {rooms[side], ItemType::Speed}, {rooms[9], ItemType::Speed},
+        {rooms[second == 5 ? 2 : 5], ItemType::Invisibility},
+        {rooms[bypass], ItemType::Invisibility}
+    };
+
+    // 每个房间中心周围至少有 3 x 3 格空地。巡逻线避开正中的道具。
+    auto addPatrol = [&](int id, EnemyType type, int room, int hp) {
+        Point p = rooms[room];
+        Enemy enemy = makeEnemy(id, type, {p.x + 1, p.y - 1}, hp);
+        enemy.patrolEnd = {p.x - 1, p.y - 1};
+        game.enemies.push_back(enemy);
+    };
+    addPatrol(42, EnemyType::Hunter, first, 100);
+    addPatrol(43, EnemyType::Guardian, second, 100);
+    addPatrol(44, EnemyType::Fleeing, 9, 100);
+    addPatrol(45, EnemyType::Ambusher, 6, 50);
+    addPatrol(46, EnemyType::Guardian, third, 100);
+    addLog(game, "Map #" + std::to_string(seed) + " | Collect 3 crystals and escape.");
     return game;
 }
 
@@ -245,8 +308,11 @@ void executeAction(GameState& game, int enemyId, const Action& action) {
         return;
     }
 
+    enemy->path.clear();
+
     if (action.type == ActionType::Move) {
         Point next;
+        Point avoid = makePoint(-1, -1);
 
         // 偶数回合才允许敌人移动；奇数回合清掉旧路径并保持原地。
         if (game.turn % 2 != 0) {
@@ -254,7 +320,17 @@ void executeAction(GameState& game, int enemyId, const Action& action) {
             return;
         }
 
-        enemy->path = findPath(game.map, enemy->pos, action.target);
+        if (enemy->type == EnemyType::Ambusher &&
+            enemy->state == EnemyState::Chase) {
+            if (enemy->perception.seesPlayer) {
+                avoid = enemy->perception.playerPos;
+            } else {
+                avoid = enemy->memory.lastSeen;
+            }
+        }
+
+        enemy->path = findPath(enemyRoutes(game, *enemy, avoid),
+                               enemy->pos, action.target);
         if (enemy->path.empty()) {
             return;
         }
@@ -405,30 +481,19 @@ void updateGame(GameState& game, Command command) {
     }
     if (command == Command::None) return;
 
-    target = game.player.pos;
-    if (command == Command::Up) {
-        target.y--;
-    } else if (command == Command::Down) {
-        target.y++;
-    } else if (command == Command::Left) {
-        target.x--;
-    } else if (command == Command::Right) {
-        target.x++;
-    } else if (command == Command::Attack) {
-        playerAttack(game);
-    } else if (command == Command::Wait) {
-        /* 等待只消耗回合，不改变位置。 */
-    } else {
-        return;
+    switch (command) {
+    case Command::Up: walkPlayer(game, makePoint(0, -1)); break;
+    case Command::Down: walkPlayer(game, makePoint(0, 1)); break;
+    case Command::Left: walkPlayer(game, makePoint(-1, 0)); break;
+    case Command::Right: walkPlayer(game, makePoint(1, 0)); break;
+    case Command::Attack: playerAttack(game); break;
+    case Command::Wait: break;
+    default: return;
     }
 
-    if (command == Command::Up || command == Command::Down ||
-        command == Command::Left || command == Command::Right) {
-        if (!movePlayer(game, target)) {
-            addCStringLog(game, "Blocked.");
-        }
-    }
-
+    // 加速从下一件道具拾取后开始计算；本回合先消耗已有次数。
+    if (game.player.speedTurns > 0) --game.player.speedTurns;
+    // 玩家行动完成后立即结算道具和胜负，成功逃离后敌人不能再行动。
     collectItems(game);
     game.turn++;
     game.result = checkGameResult(game);

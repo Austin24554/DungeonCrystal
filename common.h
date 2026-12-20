@@ -7,7 +7,8 @@ constexpr int MAP_WIDTH = 30;
 constexpr int MAP_HEIGHT = 20;
 constexpr int REQUIRED_CRYSTALS = 3;
 constexpr int PLAYER_MAX_HP = 100;
-constexpr int PLAYER_ATTACK = 25;
+// 100 血的普通敌人需 13 次命中。三瓶治疗全用上，正面换血约能打掉一个半。
+constexpr int PLAYER_ATTACK = 8;
 constexpr int ENEMY_MAX_HP = 100;
 constexpr int ENEMY_ATTACK = 10;
 constexpr int ENEMY_VIEW_RANGE = 6;
@@ -30,7 +31,7 @@ enum class EnemyType { Hunter, Guardian, Ambusher, Fleeing };
 enum class EnemyState { Patrol, Chase, Search, Attack, Flee, Heal };
 enum class ItemType { Crystal, Heal, Speed, Invisibility };
 enum class ActionType { Wait, Move, Attack, Heal };
-enum class Command { None, Up, Down, Left, Right, Attack, Wait, Quit };
+enum class Command { None, Up, Down, Left, Right, Attack, Wait, Quit, NewMap };
 enum class GameResult { Running, Won, Lost, Quit };
 
 struct Map {
@@ -75,6 +76,8 @@ struct Enemy {
     Memory memory;
     Point goal;
     Path path;
+    Point patrolEnd{-1, -1}; // 有巡逻点时，在它和 home 之间往返。
+    int searchStarted = -1;
 };
 
 struct Item {

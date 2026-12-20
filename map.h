@@ -7,6 +7,9 @@
 // 生成一张 width x height 的地图；尺寸小于 3 时返回空 Map。
 Map generateMap(int width, int height);
 
+// 按从左到右、从上到下的顺序返回 12 个房间的中心，供放置敌人和道具。
+Map generateRandomMap(unsigned seed, std::vector<Point>& rooms);
+
 // 判断坐标是否落在地图范围内（地图必须是合法矩形）。
 bool isInside(const Map& map, Point pos);
 
@@ -22,7 +25,11 @@ bool hasLineOfSight(const Map& map, Point from, Point to);
 // 从 start 到 goal 的路径；无路/同点/非法输入返回空 Path。
 Path findPath(const Map& map, Point start, Point goal);
 
-// 找一个远离 danger 的安全落点；没有合法点返回 {-1,-1}。
+// 计算敌人的可走区域，绕开队友。包抄时额外避开玩家所在的格子。
+Map enemyRoutes(const GameState& game, const Enemy& enemy, Point avoid = {-1, -1});
+
+// 安全点：按离 danger 的距离 8、7、6、5 逐圈查找，返回第一个可走且能到达的格子；
+// 找不到返回 from（起点可走时），起点不可走返回 {-1,-1}。
 Point findSafePoint(const Map& map, Point from, Point danger);
 
 // 找一个适合伏击 target 的点；没有合法点返回 {-1,-1}。

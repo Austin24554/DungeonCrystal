@@ -4,5 +4,5 @@
 void initUI();
 void renderGame(const GameState& game);
 Command readCommand();
-void showGameResult(GameResult result);
+Command showGameResult(GameResult result);
 void closeUI();

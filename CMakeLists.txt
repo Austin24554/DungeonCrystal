@@ -6,6 +6,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(dungeon_modules ai.cpp map.cpp game.cpp ui.cpp)
 target_include_directories(dungeon_modules PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+if(WIN32)
+    # Windows 图形窗口需要关闭输入法对 WASD 的拦截。
+    target_link_libraries(dungeon_modules PUBLIC imm32)
+endif()
 # 中文注释和文字统一按 UTF-8 处理；不引入平台专有游戏代码。
 if(MSVC)
     target_compile_options(dungeon_modules PUBLIC /utf-8 /W4)

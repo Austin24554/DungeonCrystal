@@ -4,6 +4,7 @@
 namespace {
 constexpr int GUARD_RADIUS = 4;
 constexpr int SHARE_RANGE = 6;
+constexpr Point directions[] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}};
 
 bool hasRecentMemory(const Memory& memory, int turn) {
     return memory.hasLastSeen && memory.lastSeenTurn >= 0 &&
@@ -23,6 +24,64 @@ Action moveToward(Enemy& enemy, const Map& map, EnemyState state, Point target) 
     }
     // 给 C 模块最终目标，实际寻路和位置更新由回合流程处理。
     return chooseAction(enemy, state, ActionType::Move, target);
+}
+
+Action patrol(Enemy& enemy, const Map& map) {
+    Point target = enemy.home;
+    if (isWalkable(map, enemy.patrolEnd)) {
+        if (enemy.pos == enemy.home ||
+            (enemy.state == EnemyState::Patrol && enemy.goal == enemy.patrolEnd &&
+             enemy.pos != enemy.patrolEnd)) {
+            target = enemy.patrolEnd;
+        }
+    }
+    return moveToward(enemy, map, EnemyState::Patrol, target);
+}
+
+// 先走到最后目击点，再每两回合检查一个方向。记忆过期后停止搜索。
+Point searchNearby(Enemy& enemy, const GameState& game) {
+    Point center = enemy.memory.lastSeen;
+    if (enemy.searchStarted < enemy.memory.lastSeenTurn) {
+        if (enemy.pos != center) return center;
+        enemy.searchStarted = game.turn;
+    }
+    int first = (game.turn - enemy.searchStarted) / 2;
+    for (int i = 0; i < 4; ++i) {
+        Point d = directions[(first + i) % 4];
+        Point p{center.x + d.x, center.y + d.y};
+        if (!isWalkable(game.map, p)) continue;
+        if (enemy.type == EnemyType::Guardian && getDistance(enemy.home, p) > GUARD_RADIUS)
+            continue;
+        return p;
+    }
+    return center;
+}
+
+// 队友正面追击时，伏击者选另一侧的相邻格堵路，不能穿过玩家或队友。
+Point flankPoint(const Enemy& enemy, const GameState& game, Point target) {
+    for (const Enemy& ally : game.enemies) {
+        if (ally.id == enemy.id || ally.hp <= 0 || !ally.perception.seesPlayer ||
+            ally.perception.playerPos != target || getDistance(ally.pos, enemy.pos) > SHARE_RANGE)
+            continue;
+        if (ally.type == EnemyType::Guardian && getDistance(ally.home, target) > GUARD_RADIUS)
+            continue;
+        Map routes = enemyRoutes(game, enemy, target);
+        Point best = target;
+        int bestScore = -1000;
+        for (Point d : directions) {
+            Point p{target.x + d.x, target.y + d.y};
+            if (getDistance(ally.pos, p) < getDistance(ally.pos, target)) continue;
+            Path path = findPath(routes, enemy.pos, p);
+            if (path.empty() || path.size() > SHARE_RANGE) continue;
+            int score = getDistance(ally.pos, p) * 2 - static_cast<int>(path.size());
+            if (score > bestScore) {
+                best = p;
+                bestScore = score;
+            }
+        }
+        return best;
+    }
+    return target;
 }
 }
 
@@ -83,23 +142,30 @@ Action makeDecision(Enemy& enemy, const GameState& game) {
     }
 
     if (!sight.seesPlayer && !hasRecentMemory(enemy.memory, game.turn)) {
-        return moveToward(enemy, map, EnemyState::Patrol, enemy.home);
+        return patrol(enemy, map);
     }
 
-    // 看不见玩家时，只能往上次发现的位置搜索。
+    // 只使用本回合感知或有时效的情报，不读取隐藏玩家的位置。
     const Point target = sight.seesPlayer ? sight.playerPos : enemy.memory.lastSeen;
     if (enemy.type == EnemyType::Guardian && getDistance(enemy.home, target) > GUARD_RADIUS) {
         return moveToward(enemy, map, EnemyState::Patrol, enemy.home);
     }
-    if (enemy.type == EnemyType::Ambusher && sight.seesPlayer) {
+    if (enemy.type == EnemyType::Ambusher && isWalkable(map, target) &&
+        (sight.seesPlayer || enemy.memory.lastSeenTurn == game.turn)) {
+        Point flank = flankPoint(enemy, game, target);
+        if (flank != target)
+            return moveToward(enemy, map, EnemyState::Chase, flank);
+    }
+    if (!sight.seesPlayer)
+        return moveToward(enemy, map, EnemyState::Search, searchNearby(enemy, game));
+    if (enemy.type == EnemyType::Ambusher) {
         const Point ambush = findAmbushPoint(map, target);
         if (ambush != target && isWalkable(map, ambush)) {
             return moveToward(enemy, map, EnemyState::Patrol, ambush);
         }
         return chooseAction(enemy, EnemyState::Patrol, ActionType::Wait, enemy.pos);
     }
-    const EnemyState state = sight.seesPlayer ? EnemyState::Chase : EnemyState::Search;
-    return moveToward(enemy, map, state, target);
+    return moveToward(enemy, map, EnemyState::Chase, target);
 }
 
 void shareInformation(std::vector<Enemy>& enemies, int currentTurn) {
