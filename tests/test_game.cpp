@@ -81,7 +81,7 @@ static int checkInitialWorld(const GameState& game) {
 
     const Enemy originalEnemy = game.enemies.front();
     CHECK(originalEnemy.id == 42 && originalEnemy.hp == 100 &&
-          originalEnemy.attack == 10);
+          originalEnemy.attack == ENEMY_ATTACK);
     CHECK(isWalkable(game.map, originalEnemy.pos) &&
           originalEnemy.pos != game.player.pos);
     int crystals = 0, heals = 0, speeds = 0, invisible = 0;
@@ -240,7 +240,8 @@ static int checkPlayerAttack() {
 
     // 不喝药一直换血，玩家先倒下。
     for (int i = 1; i < 10; ++i) updateGame(damage, Command::Attack);
-    CHECK(damage.result == GameResult::Lost && damage.enemies.front().hp == 20);
+    // 敌人每次造成 15 点伤害，玩家在第 7 次受击时倒下。
+    CHECK(damage.result == GameResult::Lost && damage.enemies.front().hp == 44);
 
     // 每挨三下退一步捡药，让猎人跟上，三瓶药都不溢出。
     damage = createGame();
@@ -252,7 +253,8 @@ static int checkPlayerAttack() {
         updateGame(damage, Command::Attack);
         if (i <= 9 && i % 3 == 0) updateGame(damage, Command::Left);
     }
-    CHECK(damage.result == GameResult::Running && damage.player.hp == 70);
+    // 三瓶药全部用完并击杀敌人后，玩家只剩 10 点生命。
+    CHECK(damage.result == GameResult::Running && damage.player.hp == 10);
     CHECK(damage.enemies.front().hp == 0);
     CHECK(damage.logs.back().find("defeated") != std::string::npos);
     const auto logCount = damage.logs.size();
@@ -261,10 +263,8 @@ static int checkPlayerAttack() {
     CHECK(damage.logs.size() == logCount + 1);
 
     damage.enemies.push_back(makeEnemy(43, {4, 3}));
-    for (int i = 0; i < 6; ++i) updateGame(damage, Command::Attack);
-    CHECK(damage.player.hp == 10 && damage.enemies.back().hp == 52);
     updateGame(damage, Command::Attack);
-    CHECK(damage.result == GameResult::Lost && damage.enemies.back().hp == 44);
+    CHECK(damage.result == GameResult::Lost && damage.enemies.back().hp == 92);
 
     GameState choose = createGame();
     choose.player.pos = {5, 3};
@@ -289,7 +289,7 @@ static int checkEnemyActions() {
     attack.enemies[0].pos = makePoint(6, 3);
     action = makeAction(ActionType::Attack, attack.player.pos);
     executeAction(attack, 42, action);
-    CHECK(attack.player.hp == 90);
+    CHECK(attack.player.hp == PLAYER_MAX_HP - ENEMY_ATTACK);
     CHECK(attack.result == GameResult::Running);
 
     action = makeAction(ActionType::Attack, farAway.player.pos);
@@ -424,7 +424,8 @@ static int checkSpeedMovement() {
     CHECK(game.player.pos == Point{8, 1}); // 第二格是墙。
     game.enemies.push_back(makeEnemy(9, {6, 1}));
     updateGame(game, Command::Left);
-    CHECK(game.player.pos == Point{7, 1} && game.player.hp == 90);
+    CHECK(game.player.pos == Point{7, 1} &&
+          game.player.hp == PLAYER_MAX_HP - ENEMY_ATTACK);
     game.enemies.clear();
     updateGame(game, Command::Left);
     CHECK(game.player.pos == Point{5, 1} && game.player.speedTurns == 0);
