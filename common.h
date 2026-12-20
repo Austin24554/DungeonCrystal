@@ -10,10 +10,13 @@ constexpr int PLAYER_MAX_HP = 100;
 // 玩家 4 次命中可击杀 50 血伏击者；普通敌人提高到 120 血，需要 8 次命中。
 constexpr int PLAYER_ATTACK = 16;
 constexpr int ENEMY_MAX_HP = 120;
-// 满血可承受 4 次攻击；治疗全用上也只能承受 9 次，迫使玩家认真规划路线。
+// 满血可承受 4 次攻击；四瓶治疗全用上也只能承受 9 次，迫使玩家认真规划路线。
 constexpr int ENEMY_ATTACK = 20;
 constexpr int ENEMY_VIEW_RANGE = 6;
 constexpr int MEMORY_DURATION = 8;
+constexpr int POTION_HEAL_AMOUNT = 30;
+// 安全位置上的药只恢复 20 点，危险区域中的药仍恢复 30 点。
+constexpr int SAFE_POTION_HEAL_AMOUNT = 20;
 
 struct Point {
     int x = 0;
@@ -85,6 +88,7 @@ struct Item {
     Point pos;
     ItemType type = ItemType::Crystal;
     bool collected = false;
+    int healAmount = POTION_HEAL_AMOUNT;
 };
 
 struct Action {

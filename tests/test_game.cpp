@@ -62,7 +62,7 @@ static int checkInitialWorld(const GameState& game) {
     CHECK(game.player.hp == PLAYER_MAX_HP && game.player.attack == PLAYER_ATTACK &&
           game.player.crystals == 0);
     CHECK(isWalkable(game.map, game.player.pos));
-    CHECK(game.enemies.size() == 5 && game.items.size() == 10);
+    CHECK(game.enemies.size() == 5 && game.items.size() == 11);
     int hunters = 0, guards = 0, ambushers = 0, fleeing = 0;
     for (std::size_t i = 0; i < game.enemies.size(); ++i) {
         const Enemy& enemy = game.enemies[i];
@@ -84,7 +84,8 @@ static int checkInitialWorld(const GameState& game) {
           originalEnemy.attack == ENEMY_ATTACK);
     CHECK(isWalkable(game.map, originalEnemy.pos) &&
           originalEnemy.pos != game.player.pos);
-    int crystals = 0, heals = 0, speeds = 0, invisible = 0;
+    int crystals = 0, heals = 0, strongHeals = 0, safeHeals = 0;
+    int speeds = 0, invisible = 0;
     for (std::size_t i = 0; i < game.items.size(); ++i) {
         const Item& item = game.items[i];
         CHECK(!item.collected && !findPath(game.map, game.player.pos, item.pos).empty());
@@ -92,12 +93,17 @@ static int checkInitialWorld(const GameState& game) {
         for (const Enemy& enemy : game.enemies) CHECK(item.pos != enemy.pos);
         crystals += item.type == ItemType::Crystal;
         heals += item.type == ItemType::Heal;
+        strongHeals += item.type == ItemType::Heal &&
+                       item.healAmount == POTION_HEAL_AMOUNT;
+        safeHeals += item.type == ItemType::Heal &&
+                     item.healAmount == SAFE_POTION_HEAL_AMOUNT;
         speeds += item.type == ItemType::Speed;
         invisible += item.type == ItemType::Invisibility;
         for (std::size_t j = i + 1; j < game.items.size(); ++j)
             CHECK(game.items[i].pos != game.items[j].pos);
     }
-    CHECK(crystals == REQUIRED_CRYSTALS && heals == 3 && speeds == 2 && invisible == 2);
+    CHECK(crystals == REQUIRED_CRYSTALS && heals == 4 && speeds == 2 && invisible == 2);
+    CHECK(strongHeals == 2 && safeHeals == 2);
     return 0;
 }
 
@@ -397,6 +403,13 @@ static int checkItemsAndEffects() {
     CHECK(heal.items.back().collected);
     collectItems(heal);
     CHECK(heal.player.hp == 80);
+
+    heal.player.hp = 50;
+    item = makeItem(makePoint(1, 1), ItemType::Heal);
+    item.healAmount = SAFE_POTION_HEAL_AMOUNT;
+    heal.items.push_back(item);
+    collectItems(heal);
+    CHECK(heal.player.hp == 70);
 
     heal.player.hp = 90;
     heal.items.push_back(makeItem(makePoint(1, 1), ItemType::Heal));

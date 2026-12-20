@@ -142,10 +142,10 @@ int main() {
             }
         }
         CHECK(rows == 20 && player == 1 && enemy == 5 && crystal == 3 && exit == 1);
-        CHECK(potions == 7);
+        CHECK(potions == 8);
         CHECK(game.map.tiles == tilesBefore && game.player.pos == playerBefore);
         CHECK(game.logs == logsBefore && game.player.hp == 100 && game.turn == 0);
-        CHECK(game.items.size() == 10 && !game.items.front().collected);
+        CHECK(game.items.size() == 11 && !game.items.front().collected);
         CHECK(game.enemies.front().pos == Point{6, 3} &&
               game.enemies.front().hp == ENEMY_MAX_HP);
         game.map.tiles[0].clear();

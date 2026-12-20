@@ -17,7 +17,6 @@
  * 因此它仍然保留在函数参数中，但内部大部分逻辑不再使用复杂的 C++ 写法。
  */
 
-static const int POTION_HEAL_AMOUNT = 30;
 static const int ENEMY_HEAL_AMOUNT = 30;
 static const int ITEM_EFFECT_DURATION = 5;
 
@@ -190,8 +189,9 @@ GameState createGame() {
         {makePoint(10, 8), ItemType::Crystal},
         {makePoint(24, 15), ItemType::Crystal},
         {makePoint(7, 5), ItemType::Heal},
+        {makePoint(2, 8), ItemType::Heal, false, SAFE_POTION_HEAL_AMOUNT},
         {makePoint(8, 15), ItemType::Heal},
-        {makePoint(26, 8), ItemType::Heal},
+        {makePoint(26, 8), ItemType::Heal, false, SAFE_POTION_HEAL_AMOUNT},
         {makePoint(17, 5), ItemType::Speed},
         {makePoint(13, 13), ItemType::Speed},
         {makePoint(4, 8), ItemType::Invisibility},
@@ -220,7 +220,10 @@ GameState createRandomGame(unsigned seed) {
     game.items = {
         {a, ItemType::Crystal}, {b, ItemType::Crystal}, {c, ItemType::Crystal},
         {{a.x - 1, a.y + 1}, ItemType::Heal},
-        {{b.x + 1, b.y + 1}, ItemType::Heal}, {rooms[3], ItemType::Heal},
+        {{b.x + 1, b.y + 1}, ItemType::Heal},
+        {rooms[3], ItemType::Heal, false, SAFE_POTION_HEAL_AMOUNT},
+        {{rooms[3].x + 1, rooms[3].y + 1}, ItemType::Heal,
+         false, SAFE_POTION_HEAL_AMOUNT},
         {rooms[side], ItemType::Speed}, {rooms[9], ItemType::Speed},
         {rooms[second == 5 ? 2 : 5], ItemType::Invisibility},
         {rooms[bypass], ItemType::Invisibility}
@@ -416,7 +419,7 @@ void collectItems(GameState& game) {
             addCStringLog(game, message);
         } else if (item->type == ItemType::Heal) {
             oldHp = game.player.hp;
-            game.player.hp = game.player.hp + POTION_HEAL_AMOUNT;
+            game.player.hp = game.player.hp + item->healAmount;
             if (game.player.hp > game.player.maxHp) {
                 game.player.hp = game.player.maxHp;
             }
