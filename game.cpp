@@ -107,6 +107,11 @@ void executeAction(GameState& game, int enemyId, const Action& action) {
     case ActionType::Wait:
         break;
     case ActionType::Move:
+        // 偶数回合才允许敌人移动；奇数回合清掉旧路径并保持原地。
+        if (game.turn % 2 != 0) {
+            enemy->path.clear();
+            break;
+        }
         // C 拥有实际路径和坐标写权限；即使目标很远，也最多执行一步。
         enemy->path = findPath(game.map, enemy->pos, action.target);
         if (!enemy->path.empty()) {

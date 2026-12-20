@@ -169,6 +169,34 @@ int checkEnemyActions() {
     return 0;
 }
 
+int checkEnemyEvenTurnMovement() {
+    GameState direct = createGame();
+    direct.enemies.front().pos = {5, 1};
+    direct.enemies.front().home = {5, 1};
+    direct.enemies.front().goal = {5, 1};
+
+    direct.turn = 1;
+    executeAction(direct, 42, {ActionType::Move, {7, 1}});
+    CHECK(direct.enemies.front().pos == Point{5, 1});
+    CHECK(direct.enemies.front().path.empty());
+
+    direct.turn = 2;
+    executeAction(direct, 42, {ActionType::Move, {7, 1}});
+    CHECK(direct.enemies.front().pos == Point{6, 1});
+    CHECK(direct.enemies.front().path == Path{{7, 1}});
+
+    GameState integration = createGame();
+    integration.player.pos = {10, 3};
+    updateGame(integration, Command::Wait);
+    CHECK(integration.turn == 1);
+    CHECK(integration.enemies.front().pos == Point{6, 3});
+
+    updateGame(integration, Command::Wait);
+    CHECK(integration.turn == 2);
+    CHECK(integration.enemies.front().pos == Point{7, 3});
+    return 0;
+}
+
 int checkItemsAndEffects() {
     GameState crystal = createGame();
     updateGame(crystal, Command::Right);
@@ -250,6 +278,7 @@ int main() {
     if (checkMovementAndTurnContract() != 0) return 1;
     if (checkPlayerAttack() != 0) return 1;
     if (checkEnemyActions() != 0) return 1;
+    if (checkEnemyEvenTurnMovement() != 0) return 1;
     if (checkItemsAndEffects() != 0) return 1;
     if (checkGameResults() != 0) return 1;
     std::cout << "PASS core movement, combat, items, turn order and victory rules.\n";
