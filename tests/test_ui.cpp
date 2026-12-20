@@ -146,7 +146,8 @@ int main() {
         CHECK(game.map.tiles == tilesBefore && game.player.pos == playerBefore);
         CHECK(game.logs == logsBefore && game.player.hp == 100 && game.turn == 0);
         CHECK(game.items.size() == 10 && !game.items.front().collected);
-        CHECK(game.enemies.front().pos == Point{6, 3} && game.enemies.front().hp == 100);
+        CHECK(game.enemies.front().pos == Point{6, 3} &&
+              game.enemies.front().hp == ENEMY_MAX_HP);
         game.map.tiles[0].clear();
         renderGame(game);
         CHECK(streams.output.str().find("[invalid map]") != std::string::npos);

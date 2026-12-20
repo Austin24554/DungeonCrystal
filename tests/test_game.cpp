@@ -59,7 +59,7 @@ static int containsText(const std::string& text, const char *part) {
 
 static int checkInitialWorld(const GameState& game) {
     CHECK(game.map.width == 30 && game.map.height == 20);
-    CHECK(game.player.hp == 100 && game.player.attack == 8 &&
+    CHECK(game.player.hp == PLAYER_MAX_HP && game.player.attack == PLAYER_ATTACK &&
           game.player.crystals == 0);
     CHECK(isWalkable(game.map, game.player.pos));
     CHECK(game.enemies.size() == 5 && game.items.size() == 10);
@@ -80,7 +80,7 @@ static int checkInitialWorld(const GameState& game) {
     CHECK(hunters == 1 && guards == 2 && ambushers == 1 && fleeing == 1);
 
     const Enemy originalEnemy = game.enemies.front();
-    CHECK(originalEnemy.id == 42 && originalEnemy.hp == 100 &&
+    CHECK(originalEnemy.id == 42 && originalEnemy.hp == ENEMY_MAX_HP &&
           originalEnemy.attack == ENEMY_ATTACK);
     CHECK(isWalkable(game.map, originalEnemy.pos) &&
           originalEnemy.pos != game.player.pos);
@@ -227,7 +227,7 @@ static int checkPlayerAttack() {
     GameState damage;
 
     updateGame(miss, Command::Attack);
-    CHECK(miss.enemies[0].hp == 100);
+    CHECK(miss.enemies[0].hp == ENEMY_MAX_HP);
     CHECK(miss.turn == 1);
     CHECK(containsText(miss.logs.back(), "no adjacent enemy"));
 
@@ -235,13 +235,13 @@ static int checkPlayerAttack() {
     damage.player.pos = makePoint(5, 3);
     damage.enemies[0].pos = makePoint(6, 3);
     updateGame(damage, Command::Attack);
-    CHECK(damage.enemies.front().hp == 92);
+    CHECK(damage.enemies.front().hp == ENEMY_MAX_HP - PLAYER_ATTACK);
     CHECK(damage.turn == 1);
 
     // 不喝药一直换血，玩家先倒下。
     for (int i = 1; i < 10; ++i) updateGame(damage, Command::Attack);
-    // 敌人每次造成 15 点伤害，玩家在第 7 次受击时倒下。
-    CHECK(damage.result == GameResult::Lost && damage.enemies.front().hp == 44);
+    // 不喝药只能攻击 5 次，普通敌人仍剩 40 点生命。
+    CHECK(damage.result == GameResult::Lost && damage.enemies.front().hp == 40);
 
     // 每挨三下退一步捡药，让猎人跟上，三瓶药都不溢出。
     damage = createGame();
@@ -253,18 +253,23 @@ static int checkPlayerAttack() {
         updateGame(damage, Command::Attack);
         if (i <= 9 && i % 3 == 0) updateGame(damage, Command::Left);
     }
-    // 三瓶药全部用完并击杀敌人后，玩家只剩 10 点生命。
-    CHECK(damage.result == GameResult::Running && damage.player.hp == 10);
+    // 三瓶药全部用完并击杀敌人后，玩家剩下 50 点生命。
+    CHECK(damage.result == GameResult::Running && damage.player.hp == 50);
     CHECK(damage.enemies.front().hp == 0);
-    CHECK(damage.logs.back().find("defeated") != std::string::npos);
+    bool defeated = false;
+    for (const std::string& entry : damage.logs) {
+        if (containsText(entry, "defeated")) defeated = true;
+    }
+    CHECK(defeated);
     const auto logCount = damage.logs.size();
     updateGame(damage, Command::Attack);
     CHECK(damage.enemies.front().hp == 0);
     CHECK(damage.logs.size() == logCount + 1);
 
     damage.enemies.push_back(makeEnemy(43, {4, 3}));
-    updateGame(damage, Command::Attack);
-    CHECK(damage.result == GameResult::Lost && damage.enemies.back().hp == 92);
+    for (int i = 0; i < 3; ++i) updateGame(damage, Command::Attack);
+    CHECK(damage.result == GameResult::Lost &&
+          damage.enemies.back().hp == ENEMY_MAX_HP - 3 * PLAYER_ATTACK);
 
     GameState choose = createGame();
     choose.player.pos = {5, 3};
@@ -272,8 +277,18 @@ static int checkPlayerAttack() {
     choose.enemies.push_back(makeEnemy(7, {5, 4}));
     choose.enemies.back().hp = 50;
     playerAttack(choose);
-    CHECK(choose.enemies.front().hp == 100);
-    CHECK(choose.enemies.back().hp == 42);
+    CHECK(choose.enemies.front().hp == ENEMY_MAX_HP);
+    CHECK(choose.enemies.back().hp == 50 - PLAYER_ATTACK);
+
+    GameState ambusher = createGame();
+    ambusher.player.pos = {5, 3};
+    ambusher.enemies = {makeEnemy(45, {6, 3})};
+    ambusher.enemies.front().type = EnemyType::Ambusher;
+    ambusher.enemies.front().hp = 50;
+    for (int i = 0; i < 4; ++i) updateGame(ambusher, Command::Attack);
+    CHECK(ambusher.result == GameResult::Running &&
+          ambusher.player.hp == PLAYER_MAX_HP - 3 * ENEMY_ATTACK);
+    CHECK(ambusher.enemies.front().hp == 0);
     return 0;
 }
 
@@ -319,7 +334,7 @@ static int checkEnemyActions() {
     heal.enemies[0].hp = 90;
     action = makeAction(ActionType::Heal, heal.enemies[0].pos);
     executeAction(heal, 42, action);
-    CHECK(heal.enemies[0].hp == 100);
+    CHECK(heal.enemies[0].hp == ENEMY_MAX_HP);
 
     heal.enemies[0].hp = 20;
     action = makeAction(ActionType::Heal, makePoint(0, 0));
@@ -468,9 +483,16 @@ static int checkLevelRoutes() {
         play("aassdddds");
         CHECK(game.result == GameResult::Won && game.player.hp > 0);
     }
+    // 不观察敌人、沿用旧路线的玩家会被新版敌人击杀。
     game = createRandomGame(3);
     play("sddsssdsssssdawwwwwwdddddddddswdsddddddsddssssaaaaasaasssssddddddssdddsd");
-    CHECK(game.result == GameResult::Won && game.player.hp > 0);
+    CHECK(game.result == GameResult::Lost);
+
+    // 认真规划路线、利用地形和潜行时，仍能无伤通关。
+    game = createRandomGame(3);
+    play("sddsssdssasssda wwwwwddddddwdddwsddddddddds d ssaassaaaaaassssssddddssdddddsd");
+    CHECK(game.result == GameResult::Won &&
+          game.player.hp == PLAYER_MAX_HP);
     for (const Enemy& enemy : game.enemies) CHECK(enemy.hp == enemy.maxHp);
     return 0;
 }

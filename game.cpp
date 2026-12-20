@@ -233,11 +233,11 @@ GameState createRandomGame(unsigned seed) {
         enemy.patrolEnd = {p.x - 1, p.y - 1};
         game.enemies.push_back(enemy);
     };
-    addPatrol(42, EnemyType::Hunter, first, 100);
-    addPatrol(43, EnemyType::Guardian, second, 100);
-    addPatrol(44, EnemyType::Fleeing, 9, 100);
+    addPatrol(42, EnemyType::Hunter, first, ENEMY_MAX_HP);
+    addPatrol(43, EnemyType::Guardian, second, ENEMY_MAX_HP);
+    addPatrol(44, EnemyType::Fleeing, 9, ENEMY_MAX_HP);
     addPatrol(45, EnemyType::Ambusher, 6, 50);
-    addPatrol(46, EnemyType::Guardian, third, 100);
+    addPatrol(46, EnemyType::Guardian, third, ENEMY_MAX_HP);
     addLog(game, "Map #" + std::to_string(seed) + " | Collect 3 crystals and escape.");
     return game;
 }

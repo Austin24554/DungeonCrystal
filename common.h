@@ -7,11 +7,11 @@ constexpr int MAP_WIDTH = 30;
 constexpr int MAP_HEIGHT = 20;
 constexpr int REQUIRED_CRYSTALS = 3;
 constexpr int PLAYER_MAX_HP = 100;
-// 100 血的普通敌人需 13 次命中；三瓶治疗全用上，正面换血也只能击杀一个并剩 10 血。
-constexpr int PLAYER_ATTACK = 8;
-constexpr int ENEMY_MAX_HP = 100;
-// 敌人只在偶数回合移动，单次攻击提高到 15，避免正面硬拼仍然代价过低。
-constexpr int ENEMY_ATTACK = 15;
+// 玩家 4 次命中可击杀 50 血伏击者；普通敌人提高到 120 血，需要 8 次命中。
+constexpr int PLAYER_ATTACK = 16;
+constexpr int ENEMY_MAX_HP = 120;
+// 满血可承受 4 次攻击；治疗全用上也只能承受 9 次，迫使玩家认真规划路线。
+constexpr int ENEMY_ATTACK = 20;
 constexpr int ENEMY_VIEW_RANGE = 6;
 constexpr int MEMORY_DURATION = 8;
 
