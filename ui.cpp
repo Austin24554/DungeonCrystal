@@ -13,6 +13,19 @@
 #endif
 
 namespace {
+struct TeamMember {
+    const char* department;
+    const char* studentId;
+    const char* name;
+};
+
+constexpr TeamMember team[] = {
+    {"健雄", "261880262", "俞星皓"},
+    {"健雄", "261880307", "曾锘霖"},
+    {"健雄", "261880277", "宋思彤"},
+    {"健雄", "261880282", "陈瑞德"},
+};
+
 // 这里只保存界面的开关和选中项。调试时暂时揭开迷雾，关闭后恢复。
 constexpr int lightRadius = 5;
 struct View {
@@ -349,6 +362,23 @@ void drawBoard(const GameState& game, const Enemy* focus) {
     }
 }
 
+void drawTeam() {
+    label(788, 301, 226, L"小组成员", white, 19);
+    const auto row = [](int y, const std::wstring& department, const std::wstring& id,
+                        const std::wstring& name, COLORREF color) {
+        label(788, y, 48, department, color);
+        label(840, y, 106, id, color, 16, true);
+        label(960, y, 54, name, color, 16, true);
+    };
+    row(342, L"院系", L"学号", L"姓名", aqua);
+    box(788, 373, 226, 1, divider);
+    int y = 387;
+    for (const auto& member : team) {
+        row(y, wide(member.department), wide(member.studentId), wide(member.name), white);
+        y += 41;
+    }
+}
+
 void drawPanel(const GameState& game, const Enemy* focus) {
     const auto& p = game.player;
     const auto number = [](int n) { return std::to_wstring(n); };
@@ -371,7 +401,9 @@ void drawPanel(const GameState& game, const Enemy* focus) {
     label(788, 248, 226, L"加速 " + number(p.speedTurns) + L" 回合   隐身 " +
           number(p.invisibleTurns) + L" 回合", muted, 15);
     box(788, 284, 226, 1, divider);
-    if (!view.debug) {
+    if (win.menu && game.result == GameResult::Running) {
+        drawTeam();
+    } else if (!view.debug) {
         label(788, 301, 226, L"地牢图鉴", white, 19);
         const char symbols[] = {'P', '*', 'H', 'G', 'A', 'R', '+', 'S', 'I', 'E'};
         const wchar_t* names[] = {L"玩家", L"晶石", L"猎手", L"守卫者", L"伏击者",
@@ -557,8 +589,22 @@ void initUI() {
     if (win.handle) destroyWindow();
     if (openWindow()) return;
 #endif
-    std::cout << "DungeonCrystal | Collect " << REQUIRED_CRYSTALS << " crystals and reach E\n"
-              << "WASD move | F attack | Space wait | Q quit\n"
+    std::cout << "DungeonCrystal | Collect " << REQUIRED_CRYSTALS << " crystals and reach E\n";
+    std::string roster = "院系  学号       姓名\n";
+    for (const auto& member : team)
+        roster += std::string(member.department) + "  " + member.studentId + "  " + member.name + "\n";
+#ifdef _WIN32
+    // 直接写入 Windows 控制台时使用 Unicode，重定向和测试流保留 UTF-8。
+    HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD mode = 0;
+    if (std::cout.rdbuf() == consoleOutput && GetConsoleMode(output, &mode)) {
+        std::cout.flush();
+        const auto text = wide(roster);
+        WriteConsoleW(output, text.c_str(), static_cast<DWORD>(text.size()), nullptr, nullptr);
+    } else
+#endif
+        std::cout << roster;
+    std::cout << "WASD move | F attack | Space wait | Q quit\n"
               << "V fog | F1 AI (full map) | T next enemy\n"
               << "Type a command, then Enter. Invalid input costs no turn.\n"
               << "# wall  . floor  E exit  P player  * crystal\n"

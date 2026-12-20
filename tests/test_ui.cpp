@@ -104,6 +104,9 @@ int main() {
         showGameResult(GameResult::Quit);
         closeUI();
         const std::string text = streams.output.str();
+        for (const auto* member : {"健雄  261880262  俞星皓", "健雄  261880307  曾锘霖",
+                                   "健雄  261880277  宋思彤", "健雄  261880282  陈瑞德"})
+            CHECK(text.find(member) != std::string::npos);
         for (const std::string token : {"WASD", "Space wait", "HP: 100/100",
                                        "Crystals: 0/3", "Turn: 0", "won", "lost", "Quit", "Goodbye"})
             CHECK(text.find(token) != std::string::npos);
