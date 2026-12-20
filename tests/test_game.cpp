@@ -1,15 +1,34 @@
 #include "game.h"
 #include "map.h"
 
-#include <iostream>
+#include <stdio.h>
+#include <string.h>
 
-// 不用 assert：Release/NDEBUG 下也会检查失败并返回非零。
-#define CHECK(...) do { if (!(__VA_ARGS__)) { \
-    std::cerr << "FAIL line " << __LINE__ << ": " << #__VA_ARGS__ << '\n'; \
-    return 1; } } while (false)
+/*
+ * 测试仍然使用宏和普通函数。
+ * 条件不成立时，fprintf 输出文件名行号，然后测试程序返回 1。
+ */
+#define CHECK(condition)                                            \
+    do {                                                            \
+        if (!(condition)) {                                         \
+            fprintf(stderr, "FAIL line %d: %s\n",                  \
+                    __LINE__, #condition);                          \
+            return 1;                                               \
+        }                                                           \
+    } while (0)
 
-namespace {
-Enemy makeEnemy(int id, Point pos) {
+static Point makePoint(int x, int y) {
+    Point p;
+    p.x = x;
+    p.y = y;
+    return p;
+}
+
+static int samePoint(Point a, Point b) {
+    return a.x == b.x && a.y == b.y;
+}
+
+static Enemy makeEnemy(int id, Point pos) {
     Enemy enemy;
     enemy.id = id;
     enemy.pos = pos;
@@ -18,199 +37,300 @@ Enemy makeEnemy(int id, Point pos) {
     return enemy;
 }
 
-int checkInitialWorld() {
-    GameState game = createGame();
-    CHECK(game.map.width == 30 && game.map.height == 20);
-    CHECK(game.player.hp == 100 && game.player.attack == 25 &&
-          game.player.crystals == 0);
-    CHECK(isWalkable(game.map, game.player.pos));
-    CHECK(game.enemies.size() == 1 && game.items.size() == 3);
+static Action makeAction(ActionType type, Point target) {
+    Action action;
+    action.type = type;
+    action.target = target;
+    return action;
+}
 
-    const Enemy originalEnemy = game.enemies.front();
-    CHECK(originalEnemy.id == 42 && originalEnemy.hp == 100 &&
-          originalEnemy.attack == 10);
-    CHECK(isWalkable(game.map, originalEnemy.pos) &&
-          originalEnemy.pos != game.player.pos);
-    for (std::size_t i = 0; i < game.items.size(); ++i) {
-        CHECK(isWalkable(game.map, game.items[i].pos));
-        CHECK(game.items[i].pos != game.player.pos &&
-              game.items[i].pos != originalEnemy.pos);
-        CHECK(game.items[i].type == ItemType::Crystal &&
-              !game.items[i].collected);
-        for (std::size_t j = i + 1; j < game.items.size(); ++j)
-            CHECK(game.items[i].pos != game.items[j].pos);
+static Item makeItem(Point pos, ItemType type) {
+    Item item;
+    item.pos = pos;
+    item.type = type;
+    item.collected = false;
+    return item;
+}
+
+/* 先调用 public 的 c_str()，再使用你已经学过的 C 字符串函数 strstr。 */
+static int containsText(const std::string& text, const char *part) {
+    return strstr(text.c_str(), part) != NULL;
+}
+
+static int checkInitialWorld() {
+    GameState game = createGame();
+    Enemy originalEnemy;
+
+    CHECK(game.map.width == 30 && game.map.height == 20);
+    CHECK(game.player.hp == 100);
+    CHECK(game.player.attack == 25);
+    CHECK(game.player.crystals == 0);
+    CHECK(isWalkable(game.map, game.player.pos));
+    CHECK((int)game.enemies.size() == 1);
+    CHECK((int)game.items.size() == 3);
+
+    originalEnemy = game.enemies[0];
+    CHECK(originalEnemy.id == 42);
+    CHECK(originalEnemy.hp == 100);
+    CHECK(originalEnemy.attack == 10);
+    CHECK(isWalkable(game.map, originalEnemy.pos));
+    CHECK(!samePoint(originalEnemy.pos, game.player.pos));
+
+    for (int i = 0; i < (int)game.items.size(); i++) {
+        Item *item = &game.items[i];
+
+        CHECK(isWalkable(game.map, item->pos));
+        CHECK(!samePoint(item->pos, game.player.pos));
+        CHECK(!samePoint(item->pos, originalEnemy.pos));
+        CHECK(item->type == ItemType::Crystal);
+        CHECK(!item->collected);
+
+        for (int j = i + 1; j < (int)game.items.size(); j++) {
+            CHECK(!samePoint(item->pos, game.items[j].pos));
+        }
     }
     return 0;
 }
 
-int checkMovementAndTurnContract() {
+static int checkMovementAndTurnContract() {
     GameState game = createGame();
-    const Point enemyStart = game.enemies.front().pos;
+    Point enemyStart = game.enemies[0].pos;
+    Point target;
+    int logCount;
 
-    CHECK(!movePlayer(game, {0, 1}) && !movePlayer(game, {-1, 1}));
-    CHECK(!movePlayer(game, {2, 2}) && !movePlayer(game, {10, 1}));
+    target = makePoint(0, 1);
+    CHECK(!movePlayer(game, target));
+    target = makePoint(-1, 1);
+    CHECK(!movePlayer(game, target));
+
+    target = makePoint(2, 2);
+    CHECK(!movePlayer(game, target));
+    target = makePoint(10, 1);
+    CHECK(!movePlayer(game, target));
     CHECK(!movePlayer(game, game.player.pos));
-    CHECK(movePlayer(game, {2, 1}));
-    CHECK(game.turn == 0); // helper 不推进回合，由 updateGame 统一负责。
+
+    target = makePoint(2, 1);
+    CHECK(movePlayer(game, target));
+    CHECK(game.turn == 0); /* 移动助手本身不增加回合。 */
 
     updateGame(game, Command::Left);
-    CHECK(game.player.pos == Point{1, 1} && game.turn == 1);
+    CHECK(samePoint(game.player.pos, makePoint(1, 1)));
+    CHECK(game.turn == 1);
+
     updateGame(game, Command::Up);
-    CHECK(game.player.pos == Point{1, 1} && game.turn == 2);
+    CHECK(samePoint(game.player.pos, makePoint(1, 1)));
+    CHECK(game.turn == 2);
+
     updateGame(game, Command::Wait);
-    CHECK(game.turn == 3 && game.enemies.front().pos == enemyStart);
+    CHECK(game.turn == 3);
+    CHECK(samePoint(game.enemies[0].pos, enemyStart));
+
     updateGame(game, Command::None);
     CHECK(game.turn == 3);
 
-    CHECK(moveEnemy(game, 42, {7, 3}));
-    CHECK(game.enemies.front().pos == Point{7, 3});
-    CHECK(!moveEnemy(game, 0, {8, 3}) && !moveEnemy(game, 999, {8, 3}));
-    CHECK(!moveEnemy(game, 42, {9, 3}) && !moveEnemy(game, 42, {8, 4}));
-    game.player.pos = {8, 3};
-    CHECK(!movePlayer(game, {7, 3}) && !moveEnemy(game, 42, {8, 3}));
+    target = makePoint(7, 3);
+    CHECK(moveEnemy(game, 42, target));
+    CHECK(samePoint(game.enemies[0].pos, makePoint(7, 3)));
 
-    game.enemies.push_back(makeEnemy(99, {7, 4}));
-    CHECK(!moveEnemy(game, 42, {7, 4}));
+    target = makePoint(8, 3);
+    CHECK(!moveEnemy(game, 0, target));
+    CHECK(!moveEnemy(game, 999, target));
+
+    target = makePoint(9, 3);
+    CHECK(!moveEnemy(game, 42, target));
+    target = makePoint(8, 4);
+    CHECK(!moveEnemy(game, 42, target));
+
+    game.player.pos = makePoint(8, 3);
+    target = makePoint(7, 3);
+    CHECK(!movePlayer(game, target));
+    target = makePoint(8, 3);
+    CHECK(!moveEnemy(game, 42, target));
+
+    target = makePoint(7, 4);
+    game.enemies.push_back(makeEnemy(99, target));
+    CHECK(!moveEnemy(game, 42, target));
+
     game.enemies[1].hp = 0;
-    CHECK(moveEnemy(game, 42, {7, 4}));
+    CHECK(moveEnemy(game, 42, target));
+
     game.enemies[0].hp = 0;
-    CHECK(!moveEnemy(game, 42, {8, 4}));
-    CHECK(movePlayer(game, {7, 3})); // 死亡敌人不阻挡。
+    target = makePoint(8, 4);
+    CHECK(!moveEnemy(game, 42, target));
 
-    game.player.pos = {14, 3};
-    CHECK(!movePlayer(game, {15, 3}));
+    target = makePoint(7, 3);
+    CHECK(movePlayer(game, target)); /* 死亡敌人不阻挡玩家。 */
+
+    game.player.pos = makePoint(14, 3);
+    target = makePoint(15, 3);
+    CHECK(!movePlayer(game, target));
+
     game.enemies[0].hp = 100;
-    game.enemies[0].pos = {14, 4};
-    CHECK(!moveEnemy(game, 42, {15, 4}));
+    game.enemies[0].pos = makePoint(14, 4);
+    target = makePoint(15, 4);
+    CHECK(!moveEnemy(game, 42, target));
 
-    const auto logCount = game.logs.size();
+    logCount = (int)game.logs.size();
     addLog(game, "test log");
-    CHECK(game.logs.size() == logCount + 1 && game.logs.back() == "test log");
+    CHECK((int)game.logs.size() == logCount + 1);
+    CHECK(game.logs.back() == "test log");
 
     updateGame(game, Command::Quit);
-    CHECK(game.result == GameResult::Quit && game.turn == 3);
+    CHECK(game.result == GameResult::Quit);
+    CHECK(game.turn == 3);
+
     updateGame(game, Command::Right);
-    CHECK(game.player.pos == Point{14, 3} && game.turn == 3);
-    CHECK(!movePlayer(game, {13, 3}) && !moveEnemy(game, 42, {13, 4}));
+    CHECK(samePoint(game.player.pos, makePoint(14, 3)));
+    CHECK(game.turn == 3);
+
+    target = makePoint(13, 3);
+    CHECK(!movePlayer(game, target));
+    target = makePoint(13, 4);
+    CHECK(!moveEnemy(game, 42, target));
     CHECK(checkGameResult(game) == GameResult::Quit);
     return 0;
 }
 
-int checkPlayerAttack() {
+static int checkPlayerAttack() {
     GameState miss = createGame();
-    updateGame(miss, Command::Attack);
-    CHECK(miss.enemies.front().hp == 100);
-    CHECK(miss.turn == 1);
-    CHECK(miss.logs.back().find("no adjacent enemy") != std::string::npos);
+    GameState damage;
+    GameState choose;
+    int logCount;
 
-    GameState damage = createGame();
-    damage.player.pos = {5, 3};
-    damage.enemies.front().pos = {6, 3};
+    updateGame(miss, Command::Attack);
+    CHECK(miss.enemies[0].hp == 100);
+    CHECK(miss.turn == 1);
+    CHECK(containsText(miss.logs.back(), "no adjacent enemy"));
+
+    damage = createGame();
+    damage.player.pos = makePoint(5, 3);
+    damage.enemies[0].pos = makePoint(6, 3);
     updateGame(damage, Command::Attack);
-    CHECK(damage.enemies.front().hp == 75);
+    CHECK(damage.enemies[0].hp == 75);
     CHECK(damage.turn == 1);
 
-    for (int i = 1; i < 4; ++i) updateGame(damage, Command::Attack);
-    CHECK(damage.enemies.front().hp == 0);
-    CHECK(damage.logs.back().find("defeated") != std::string::npos);
-    const auto logCount = damage.logs.size();
-    updateGame(damage, Command::Attack);
-    CHECK(damage.enemies.front().hp == 0);
-    CHECK(damage.logs.size() == logCount + 1);
+    for (int i = 1; i < 4; i++) {
+        updateGame(damage, Command::Attack);
+    }
+    CHECK(damage.enemies[0].hp == 0);
+    CHECK(containsText(damage.logs.back(), "defeated"));
 
-    GameState choose = createGame();
-    choose.player.pos = {5, 3};
-    choose.enemies.front().pos = {6, 3};
-    choose.enemies.push_back(makeEnemy(7, {5, 4}));
-    choose.enemies.back().hp = 50;
+    logCount = (int)damage.logs.size();
+    updateGame(damage, Command::Attack);
+    CHECK(damage.enemies[0].hp == 0);
+    CHECK((int)damage.logs.size() == logCount + 1);
+
+    choose = createGame();
+    choose.player.pos = makePoint(5, 3);
+    choose.enemies[0].pos = makePoint(6, 3);
+    choose.enemies.push_back(makeEnemy(7, makePoint(5, 4)));
+    choose.enemies[1].hp = 50;
     playerAttack(choose);
-    CHECK(choose.enemies.front().hp == 100);
-    CHECK(choose.enemies.back().hp == 25);
+    CHECK(choose.enemies[0].hp == 100);
+    CHECK(choose.enemies[1].hp == 25);
     return 0;
 }
 
-int checkEnemyActions() {
+static int checkEnemyActions() {
     GameState attack = createGame();
-    attack.player.pos = {5, 3};
-    attack.enemies.front().pos = {6, 3};
-    executeAction(attack, 42, {ActionType::Attack, attack.player.pos});
+    GameState farAway = createGame();
+    GameState wrongTarget = createGame();
+    GameState lethal = createGame();
+    GameState heal = createGame();
+    Action action;
+
+    attack.player.pos = makePoint(5, 3);
+    attack.enemies[0].pos = makePoint(6, 3);
+    action = makeAction(ActionType::Attack, attack.player.pos);
+    executeAction(attack, 42, action);
     CHECK(attack.player.hp == 90);
     CHECK(attack.result == GameResult::Running);
 
-    GameState farAway = createGame();
-    executeAction(farAway, 42, {ActionType::Attack, farAway.player.pos});
+    action = makeAction(ActionType::Attack, farAway.player.pos);
+    executeAction(farAway, 42, action);
     CHECK(farAway.player.hp == 100);
-    CHECK(farAway.logs.back().find("invalid") != std::string::npos);
+    CHECK(containsText(farAway.logs.back(), "invalid"));
 
-    GameState wrongTarget = createGame();
-    wrongTarget.player.pos = {5, 3};
-    wrongTarget.enemies.front().pos = {6, 3};
-    executeAction(wrongTarget, 42, {ActionType::Attack, {0, 0}});
+    wrongTarget.player.pos = makePoint(5, 3);
+    wrongTarget.enemies[0].pos = makePoint(6, 3);
+    action = makeAction(ActionType::Attack, makePoint(0, 0));
+    executeAction(wrongTarget, 42, action);
     CHECK(wrongTarget.player.hp == 100);
 
-    GameState lethal = createGame();
-    lethal.player.pos = {5, 3};
+    lethal.player.pos = makePoint(5, 3);
     lethal.player.hp = 5;
-    lethal.enemies.front().pos = {6, 3};
-    executeAction(lethal, 42, {ActionType::Attack, lethal.player.pos});
+    lethal.enemies[0].pos = makePoint(6, 3);
+    action = makeAction(ActionType::Attack, lethal.player.pos);
+    executeAction(lethal, 42, action);
     CHECK(lethal.player.hp == 0);
     CHECK(lethal.result == GameResult::Lost);
 
-    GameState heal = createGame();
-    heal.enemies.front().hp = 40;
-    executeAction(heal, 42, {ActionType::Heal, heal.enemies.front().pos});
-    CHECK(heal.enemies.front().hp == 70);
-    heal.enemies.front().hp = 90;
-    executeAction(heal, 42, {ActionType::Heal, heal.enemies.front().pos});
-    CHECK(heal.enemies.front().hp == 100);
-    heal.enemies.front().hp = 20;
-    executeAction(heal, 42, {ActionType::Heal, {0, 0}});
-    CHECK(heal.enemies.front().hp == 20);
+    heal.enemies[0].hp = 40;
+    action = makeAction(ActionType::Heal, heal.enemies[0].pos);
+    executeAction(heal, 42, action);
+    CHECK(heal.enemies[0].hp == 70);
+
+    heal.enemies[0].hp = 90;
+    action = makeAction(ActionType::Heal, heal.enemies[0].pos);
+    executeAction(heal, 42, action);
+    CHECK(heal.enemies[0].hp == 100);
+
+    heal.enemies[0].hp = 20;
+    action = makeAction(ActionType::Heal, makePoint(0, 0));
+    executeAction(heal, 42, action);
+    CHECK(heal.enemies[0].hp == 20);
     return 0;
 }
 
-int checkEnemyEvenTurnMovement() {
+static int checkEnemyEvenTurnMovement() {
     GameState direct = createGame();
-    direct.enemies.front().pos = {5, 1};
-    direct.enemies.front().home = {5, 1};
-    direct.enemies.front().goal = {5, 1};
+    direct.enemies.front().pos = makePoint(5, 1);
+    direct.enemies.front().home = makePoint(5, 1);
+    direct.enemies.front().goal = makePoint(5, 1);
 
     direct.turn = 1;
-    executeAction(direct, 42, {ActionType::Move, {7, 1}});
-    CHECK(direct.enemies.front().pos == Point{5, 1});
+    executeAction(direct, 42,
+                  makeAction(ActionType::Move, makePoint(7, 1)));
+    CHECK(samePoint(direct.enemies.front().pos, makePoint(5, 1)));
     CHECK(direct.enemies.front().path.empty());
 
     direct.turn = 2;
-    executeAction(direct, 42, {ActionType::Move, {7, 1}});
-    CHECK(direct.enemies.front().pos == Point{6, 1});
-    CHECK(direct.enemies.front().path == Path{{7, 1}});
+    executeAction(direct, 42,
+                  makeAction(ActionType::Move, makePoint(7, 1)));
+    CHECK(samePoint(direct.enemies.front().pos, makePoint(6, 1)));
+    CHECK(direct.enemies.front().path.size() == 1);
+    CHECK(samePoint(direct.enemies.front().path.front(), makePoint(7, 1)));
 
     GameState integration = createGame();
-    integration.player.pos = {10, 3};
+    integration.player.pos = makePoint(10, 3);
     updateGame(integration, Command::Wait);
     CHECK(integration.turn == 1);
-    CHECK(integration.enemies.front().pos == Point{6, 3});
+    CHECK(samePoint(integration.enemies.front().pos, makePoint(6, 3)));
 
     updateGame(integration, Command::Wait);
     CHECK(integration.turn == 2);
-    CHECK(integration.enemies.front().pos == Point{7, 3});
+    CHECK(samePoint(integration.enemies.front().pos, makePoint(7, 3)));
     return 0;
 }
 
-int checkItemsAndEffects() {
+static int checkItemsAndEffects() {
     GameState crystal = createGame();
+    GameState heal = createGame();
+    GameState speed = createGame();
+    GameState invisible = createGame();
+    Item item;
+
     updateGame(crystal, Command::Right);
     updateGame(crystal, Command::Right);
     updateGame(crystal, Command::Right);
-    CHECK(crystal.player.pos == Point{4, 1});
+    CHECK(samePoint(crystal.player.pos, makePoint(4, 1)));
     CHECK(crystal.player.crystals == 1);
     CHECK(crystal.items[0].collected);
-    CHECK(crystal.items[1].collected == false);
-    CHECK(crystal.items[2].collected == false);
+    CHECK(!crystal.items[1].collected);
+    CHECK(!crystal.items[2].collected);
 
-    GameState heal = createGame();
     heal.player.hp = 50;
-    heal.items.push_back({{1, 1}, ItemType::Heal, false});
+    heal.items.push_back(makeItem(makePoint(1, 1), ItemType::Heal));
     collectItems(heal);
     CHECK(heal.player.hp == 80);
     CHECK(heal.items.back().collected);
@@ -218,36 +338,42 @@ int checkItemsAndEffects() {
     CHECK(heal.player.hp == 80);
 
     heal.player.hp = 90;
-    heal.items.push_back({{1, 1}, ItemType::Heal, false});
+    heal.items.push_back(makeItem(makePoint(1, 1), ItemType::Heal));
     collectItems(heal);
     CHECK(heal.player.hp == 100);
 
-    GameState speed = createGame();
-    speed.items.push_back({{1, 1}, ItemType::Speed, false});
+    speed.items.push_back(makeItem(makePoint(1, 1), ItemType::Speed));
     collectItems(speed);
     CHECK(speed.player.speedTurns == 5);
     updateGame(speed, Command::Wait);
     CHECK(speed.player.speedTurns == 4);
 
-    GameState invisible = createGame();
-    invisible.items.push_back({{1, 1}, ItemType::Invisibility, false});
+    invisible.items.push_back(
+        makeItem(makePoint(1, 1), ItemType::Invisibility)
+    );
     collectItems(invisible);
     CHECK(invisible.player.invisibleTurns == 5);
     updateGame(invisible, Command::Wait);
     CHECK(invisible.player.invisibleTurns == 4);
+
+    item = speed.items.back();
+    CHECK(item.collected);
     return 0;
 }
 
-int checkGameResults() {
+static int checkGameResults() {
     GameState running = createGame();
-    CHECK(checkGameResult(running) == GameResult::Running);
+    GameState win = createGame();
+    GameState finished;
+    GameState alreadyDead = createGame();
+    int turnBefore;
 
+    CHECK(checkGameResult(running) == GameResult::Running);
     running.player.hp = 0;
     CHECK(checkGameResult(running) == GameResult::Lost);
 
-    GameState win = createGame();
     win.player.crystals = REQUIRED_CRYSTALS;
-    win.player.pos = {28, 18};
+    win.player.pos = makePoint(28, 18);
     CHECK(win.map.tiles[18][28] == Tile::Exit);
     CHECK(checkGameResult(win) == GameResult::Won);
 
@@ -256,21 +382,19 @@ int checkGameResults() {
 
     win.player.crystals = REQUIRED_CRYSTALS;
     win.player.hp = 0;
-    CHECK(checkGameResult(win) == GameResult::Lost); // 失败优先于胜利。
+    CHECK(checkGameResult(win) == GameResult::Lost);
 
-    GameState finished = win;
+    finished = win;
     finished.result = GameResult::Won;
-    const int turnBefore = finished.turn;
+    turnBefore = finished.turn;
     updateGame(finished, Command::Wait);
     CHECK(finished.turn == turnBefore);
 
-    GameState alreadyDead = createGame();
     alreadyDead.player.hp = 0;
     updateGame(alreadyDead, Command::None);
     CHECK(alreadyDead.result == GameResult::Lost);
     CHECK(alreadyDead.turn == 0);
     return 0;
-}
 }
 
 int main() {
@@ -281,5 +405,7 @@ int main() {
     if (checkEnemyEvenTurnMovement() != 0) return 1;
     if (checkItemsAndEffects() != 0) return 1;
     if (checkGameResults() != 0) return 1;
-    std::cout << "PASS core movement, combat, items, turn order and victory rules.\n";
+
+    printf("PASS core movement, combat, items, turn order and victory rules.\n");
+    return 0;
 }
