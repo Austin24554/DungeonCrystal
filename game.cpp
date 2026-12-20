@@ -191,7 +191,7 @@ GameState createGame() {
         {makePoint(7, 5), ItemType::Heal},
         {makePoint(2, 8), ItemType::Heal, false, SAFE_POTION_HEAL_AMOUNT},
         {makePoint(8, 15), ItemType::Heal},
-        {makePoint(26, 8), ItemType::Heal, false, SAFE_POTION_HEAL_AMOUNT},
+        {makePoint(12, 8), ItemType::Heal},
         {makePoint(17, 5), ItemType::Speed},
         {makePoint(13, 13), ItemType::Speed},
         {makePoint(4, 8), ItemType::Invisibility},
@@ -222,8 +222,7 @@ GameState createRandomGame(unsigned seed) {
         {{a.x - 1, a.y + 1}, ItemType::Heal},
         {{b.x + 1, b.y + 1}, ItemType::Heal},
         {rooms[3], ItemType::Heal, false, SAFE_POTION_HEAL_AMOUNT},
-        {{rooms[3].x + 1, rooms[3].y + 1}, ItemType::Heal,
-         false, SAFE_POTION_HEAL_AMOUNT},
+        {{c.x + 1, c.y + 1}, ItemType::Heal},
         {rooms[side], ItemType::Speed}, {rooms[9], ItemType::Speed},
         {rooms[second == 5 ? 2 : 5], ItemType::Invisibility},
         {rooms[bypass], ItemType::Invisibility}

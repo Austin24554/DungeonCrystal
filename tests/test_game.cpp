@@ -103,7 +103,7 @@ static int checkInitialWorld(const GameState& game) {
             CHECK(game.items[i].pos != game.items[j].pos);
     }
     CHECK(crystals == REQUIRED_CRYSTALS && heals == 4 && speeds == 2 && invisible == 2);
-    CHECK(strongHeals == 2 && safeHeals == 2);
+    CHECK(strongHeals == 3 && safeHeals == 1);
     return 0;
 }
 
